@@ -2,7 +2,8 @@ import { online, projectContext, roles } from './domain.mjs';
 import { ai, journal, knowledge, overview, projects, tasks, team, showTask, showPublication, showDocument, showAI, showMember } from './views.mjs';
 import { repositories, showVersions } from './repositories.mjs';
 import { notificationDialog, searchDialog, redactContext } from './collaboration.mjs';
-import { badge, button, el, muted, pane, row, select, stack } from './ui.mjs';
+import { restoreNavigation, saveNavigation, workspaceError as errorText } from './preferences.mjs';
+import { badge, button, el, githubActions, githubRepositoryUrl, muted, pane, row, select, simpleList, stack } from './ui.mjs';
 
 const root = document.querySelector('#fhubWorkspace');
 const navButton = document.querySelector('#btnFHub');
@@ -19,6 +20,14 @@ const tabs = [
 ];
 
 const header = el('header', { class: 'fh-top' });
+const version = el('span', null);
+const launcherVersion = document.querySelector('#launcherVersion');
+window.launcher?.getAppVersion?.()?.then((value) => {
+  if (typeof value !== 'string' || !value.trim()) return;
+  version.textContent = value;
+  if (launcherVersion) launcherVersion.textContent = `Fraktum Launcher v${value}`;
+}).catch(() => { /* Keep the application name if IPC is unavailable. */ });
+
 const sidebar = el('nav', { class: 'fh-nav', 'aria-label': 'Разделы FHub' });
 const content = el('div', { class: 'fh-content' });
 const message = el('p', { class: 'fh-message', role: 'status', hidden: true });
@@ -33,6 +42,8 @@ let data = empty();
 let member = null;
 let loading = false;
 let loaded = false;
+let loadFailure = '';
+let restorePending = true;
 let visible = false;
 let section = 'overview';
 let projectId = '';
@@ -63,12 +74,6 @@ function settings(hub) {
     button('Копировать UUID аккаунта', () => hub.copy(hub.member.id))),
   pane('Синхронизация', row(badge(syncState === 'live' ? 'Realtime подключён' : 'Периодическое обновление', syncState === 'live' ? 'online' : ''),
     button('Обновить данные', () => hub.run(refresh)), button('Открыть команду', () => hub.go('team')))));
-}
-
-function errorText(error) {
-  return String(error?.message || error || 'Не удалось выполнить операцию')
-    .replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-    .replace(/Failed to fetch|fetch failed|NetworkError/gi, 'Соединение с FHub недоступно');
 }
 
 function toast(value, error = false) {
@@ -166,14 +171,26 @@ function canWrite(projectId) {
   return Boolean(item && item.attrs.status !== 'archived' && (manager() || hasGrant(member.id, projectId)));
 }
 
+function navigationStorage() {
+  try { return window.localStorage; } catch { return null; }
+}
+
+function rememberNavigation() {
+  if (member && !restorePending) saveNavigation(navigationStorage(), member.id, { section, projectId });
+}
+
+function setProject(id) {
+  if (id === projectId) return;
+  projectId = id;
+  filters.tasks.project = '';
+  filters.repositories.folder = null;
+  filters.repositories.query = '';
+  filters.repositories.expanded.clear();
+}
+
 function chooseProject(id) {
-  if (id !== projectId) {
-    projectId = id || '';
-    filters.tasks.project = '';
-    filters.repositories.folder = null;
-    filters.repositories.query = '';
-    filters.repositories.expanded.clear();
-  }
+  setProject(id || '');
+  rememberNavigation();
   render();
 }
 
@@ -195,6 +212,11 @@ async function refresh() {
     return;
   }
   syncing = true;
+  if (!loaded) {
+    loading = true;
+    loadFailure = '';
+    render(false);
+  }
   const current = authVersion;
   try {
     do {
@@ -217,20 +239,30 @@ async function refresh() {
         const scopeChanged = oldProjects.size > 0 || own.role !== member.role;
         data = response;
         member = own;
-        if (projectId && !project(projectId)) projectId = '';
+        if (restorePending) {
+          const saved = restoreNavigation(navigationStorage(), member.id, tabs.map(([key]) => key), hub.projects().map((entry) => entry.id));
+          section = saved.section;
+          setProject(saved.projectId);
+          restorePending = false;
+          rememberNavigation();
+        } else if (projectId && !project(projectId)) {
+          setProject('');
+          rememberNavigation();
+        }
         if (dialog.open && (!canReadScope(dialogScope) || (scopeChanged && !dialogScope))) closeDialog();
         else if (dialog.open) {
           for (const node of dialogBody.querySelectorAll('[data-fhub-refresh]')) node.dispatchEvent(new Event('fhub:refresh'));
         }
         loaded = true;
         loading = false;
+        loadFailure = '';
         render(false);
       } catch (error) {
         if (current !== authVersion || !visible) return;
         loading = false;
         if (/fetch|network|timeout|jwt|sess(?:ion|ии)|сеанс/i.test(String(error?.message))) syncState = 'offline';
+        loadFailure = errorText(error);
         render(false);
-        toast(errorText(error), true);
       }
     } while (refreshPending);
   } finally {
@@ -256,20 +288,29 @@ function render(force = true) {
   const count = data.members.filter((person) => online(person) && (!projectId ||
     ['owner', 'admin'].includes(person.role) || hasGrant(person.id, projectId))).length;
   const projectPicker = select([['', 'Все проекты'], ...hub.projects().map((entry) => [entry.id, entry.title])], projectId,
-    { 'aria-label': 'Текущий проект', onchange: (event) => chooseProject(event.target.value) });
-  header.replaceChildren(el('div', { class: 'fh-product' }, el('strong', null, 'FHub'), el('span', null, '1.2.2')),
-    row(projectPicker, selection && badge(selection.attrs.version || 'Версия не задана')),
-    row(loaded && button('Поиск', () => searchDialog(hub), false, { title: 'Ctrl+K' }),
+    { 'aria-label': 'Текущий проект', disabled: !loaded, onchange: (event) => chooseProject(event.target.value) });
+  const repos = selection ? hub.entries('github', selection.id).filter((entry) => githubRepositoryUrl(entry.attrs.url)) : [];
+  const github = repos.length === 1 ? githubActions(repos[0], hub.copy, 'GitHub ↗') :
+    repos.length > 1 && button('GitHub', () => hub.dialog('Репозитории проекта', simpleList(repos, (entry) =>
+      row(githubActions(entry, hub.copy))), selection.id));
+  header.replaceChildren(el('div', { class: 'fh-product' }, el('strong', null, 'FHub'), version),
+    el('div', { class: 'fh-row fh-top-project' }, projectPicker, selection?.attrs.version && badge(selection.attrs.version), github),
+    el('div', { class: 'fh-row fh-top-actions' }, loaded && button('Поиск', () => searchDialog(hub), false, { title: 'Ctrl+K' }),
       loaded && button(data.unread ? `Уведомления · ${data.unread}` : 'Уведомления', () => notificationDialog(hub)),
       badge(loaded ? `${count} онлайн` : 'Онлайн-статус…', count ? 'online' : ''),
       el('span', { class: `fh-signal ${syncState}`, title: syncState === 'live' ? 'Realtime подключён' : 'Периодическое обновление' }),
       userChip));
   sidebar.replaceChildren(...tabs.map(([key, title, icon]) => button([
     el('span', { class: 'fh-nav-icon', 'aria-hidden': 'true' }, icon), title,
-  ], () => go(key), false, { class: `fh-nav-item${section === key ? ' selected' : ''}`, 'aria-current': section === key ? 'page' : null })));
+  ], () => go(key), false, { disabled: !loaded, class: `fh-nav-item${section === key ? ' selected' : ''}`, 'aria-current': section === key ? 'page' : null })));
   const active = tabs.find(([key]) => key === section);
-  content.replaceChildren(loading ? el('p', { class: 'fh-empty', role: 'status' }, 'Загружаем рабочую область…') :
-    loaded ? active[3](hub) : pane('Рабочая область недоступна', button('Повторить', () => hub.run(refresh), true)));
+  content.setAttribute('aria-busy', String(loading));
+  const retry = () => button('Повторить', () => void refresh(), !loaded);
+  content.replaceChildren(loading ? pane('Загружаем FHub', el('p', { class: 'fh-muted', role: 'status' },
+    'Получаем проекты и проверяем доступ…')) :
+    loaded ? stack(loadFailure && el('div', { class: 'fh-row fh-refresh-status', role: 'status' },
+      muted(`Показаны данные последней синхронизации. ${loadFailure}`), retry()), active[3](hub)) :
+      pane('Рабочая область недоступна', muted(loadFailure || 'Не удалось загрузить проекты.'), row(retry())));
 }
 
 async function upload(files, project, folder, note, onUploaded, onProgress) {
@@ -334,7 +375,17 @@ const hub = {
     scheduleRefresh();
     return saved;
   },
-  copy: (value) => run(async () => { await navigator.clipboard.writeText(value); toast('Скопировано'); }),
+  copy: (value) => run(async () => {
+    try { await navigator.clipboard.writeText(value); }
+    catch { throw new Error('Не удалось скопировать в буфер обмена. Повторите действие в активном окне лаунчера.'); }
+    if (!dialog.open) { toast('Скопировано'); return; }
+    let status = dialogBody.querySelector('.fh-copy-status');
+    if (!status) {
+      status = el('p', { class: 'fh-muted fh-copy-status', role: 'status' });
+      dialogBody.prepend(status);
+    }
+    status.textContent = 'Скопировано';
+  }),
   copyContext: (project) => project && hub.copy(redactContext(projectContext(project, data.entries))),
 };
 
@@ -367,6 +418,8 @@ function reset() {
   member = null;
   data = empty();
   loaded = false;
+  loadFailure = '';
+  restorePending = true;
   syncState = 'offline';
   transfers.clear();
   syncing = false;

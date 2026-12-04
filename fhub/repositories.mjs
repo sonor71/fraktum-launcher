@@ -1,6 +1,6 @@
 import { date } from './domain.mjs';
 import { editEntry } from './editors.mjs';
-import { area, badge, button, el, field, label, link, muted, pane, row, simpleList, stack } from './ui.mjs';
+import { area, badge, button, el, field, label, githubActions, muted, pane, row, simpleList, stack } from './ui.mjs';
 
 function size(value) {
   return new Intl.NumberFormat('ru-RU', { style: 'unit', unit: value >= 1024 ? 'kilobyte' : 'byte', maximumFractionDigits: 1 })
@@ -190,7 +190,7 @@ export function repositories(hub) {
       ), search, tree),
     pane('Подключённые GitHub-репозитории', writable && row(
       button('Привязать репозиторий', () => editEntry(hub, 'github', null, { project: project.id })),
-    ), simpleList(links, (entry) => row(link(entry.title, entry.attrs.url, true),
+    ), simpleList(links, (entry) => row(githubActions(entry, hub.copy),
       writable && button('Редактировать', () => editEntry(hub, 'github', entry)),
       writable && button('Отвязать', () => hub.confirm('Отвязать репозиторий', `Отвязать «${entry.title}»?`,
         () => hub.save({ ...entry, removed: true })))), 'Репозитории ещё не подключены')),

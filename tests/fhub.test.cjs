@@ -119,3 +119,34 @@ test('FHub defaults to existing Launcher Auth and forbids shared-token service o
   assert.throws(() => resolveFHubConfig({ url: SUPABASE_URL, publishableKey: defaultConfig.key,
     storageUrl: 'https://other.example.org/storage/v1' }, {}));
 });
+
+test('FHub restores only a known section and available project for the same account', async () => {
+  const { restoreNavigation, saveNavigation } = await import('../fhub/preferences.mjs');
+  const storage = new Map();
+  storage.setItem = storage.set.bind(storage);
+  storage.getItem = storage.get.bind(storage);
+  const sections = ['overview', 'tasks', 'repositories'];
+  saveNavigation(storage, 'first', { section: 'tasks', projectId: 'project', ignored: 'unused' });
+  assert.deepEqual(restoreNavigation(storage, 'first', sections, ['project']), { section: 'tasks', projectId: 'project' });
+  assert.deepEqual(restoreNavigation(storage, 'first', sections, []), { section: 'tasks', projectId: '' });
+  assert.deepEqual(restoreNavigation(storage, 'second', sections, ['project']), { section: 'overview', projectId: '' });
+  saveNavigation(storage, 'first', { section: 'removed', projectId: '' });
+  assert.deepEqual(restoreNavigation(storage, 'first', sections, []), { section: 'overview', projectId: '' });
+  assert.deepEqual(restoreNavigation(null, 'first', sections, []), { section: 'overview', projectId: '' });
+});
+
+test('GitHub shortcuts accept repository URLs and exclude other hosts, credentials and extra paths', async () => {
+  const { githubRepositoryUrl } = await import('../fhub/ui.mjs');
+  assert.equal(githubRepositoryUrl('https://github.com/sonor71/fraktum-launcher'), 'https://github.com/sonor71/fraktum-launcher');
+  for (const url of ['http://github.com/a/b', 'https://github.com.example.org/a/b', 'https://user@github.com/a/b',
+    'https://github.com/a/..', 'https://github.com/a/b/issues', 'https://github.com/a/b?token=abc']) {
+    assert.equal(githubRepositoryUrl(url), null);
+  }
+});
+
+test('FHub explains network errors without masking an actionable permission error', async () => {
+  const { workspaceError } = await import('../fhub/preferences.mjs');
+  assert.match(workspaceError(new Error("Error invoking remote method 'fhub:command': Error: fetch failed")), /подключение/);
+  assert.match(workspaceError(new Error('Request timed out')), /вовремя/);
+  assert.equal(workspaceError(new Error('Файл недоступен')), 'Файл недоступен');
+});
