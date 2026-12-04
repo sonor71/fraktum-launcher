@@ -39,14 +39,15 @@ function attachments(hub, entry) {
 }
 
 function discussion(hub, entry) {
-  const comments = hub.entries('comment', entry.project_id).filter((comment) => comment.parent_id === entry.id);
-  const items = el('div', { class: 'fh-thread' });
+  const comments = () => hub.entries('comment', entry.project_id).filter((comment) => comment.parent_id === entry.id);
+  const items = el('div', { class: 'fh-thread', 'data-fhub-refresh': '' });
   function render(entries) {
     items.replaceChildren(simpleList([...entries].sort((a, b) => a.created_at.localeCompare(b.created_at)), (comment) =>
       stack(row(el('strong', null, hub.memberName(comment.author)), muted(date(comment.created_at))),
         text(comment.body))));
   }
-  render(comments);
+  render(comments());
+  items.addEventListener('fhub:refresh', () => render(comments()));
   const input = area('', { required: true, rows: 2, maxLength: 10000, placeholder: 'Написать комментарий' });
   const form = el('form', { class: 'fh-form' }, label('Комментарий', input),
     el('button', { type: 'submit', class: 'fh-button primary' }, 'Отправить'));
@@ -59,7 +60,8 @@ function discussion(hub, entry) {
         kind: 'comment', project_id: entry.project_id, parent_id: entry.id, title: 'Комментарий', body: comment, attrs: {},
       });
       input.value = '';
-      render(hub.entries('comment', entry.project_id).filter((item) => item.parent_id === entry.id || item.id === created.id));
+      const current = comments();
+      render(current.some((item) => item.id === created.id) ? current : [...current, created]);
     });
   });
   return pane('Обсуждение', items, hub.canWrite(entry.project_id) ? form : null);
@@ -109,7 +111,7 @@ function showTask(hub, entry) {
       writable && button('Редактировать', () => editEntry(hub, 'task', entry)),
       writable && button('Сохранить материал ИИ', () => editEntry(hub, 'prompt', null, { project: entry.project_id, parent: entry.id })),
       writable && button('Удалить', () => remove(hub, entry))),
-  ));
+  ), entry.project_id);
 }
 
 function showPublication(hub, entry) {
@@ -117,7 +119,7 @@ function showPublication(hub, entry) {
   hub.dialog(entry.title, stack(row(badge(publicationTypes[entry.attrs.type]), hub.project(entry.project_id)?.title,
     entry.attrs.version && badge(entry.attrs.version), hub.memberName(entry.author), date(entry.created_at)),
   text(entry.body), attachments(hub, entry), discussion(hub, entry),
-  writable && row(button('Редактировать', () => editEntry(hub, 'journal', entry)), button('Удалить', () => remove(hub, entry)))));
+  writable && row(button('Редактировать', () => editEntry(hub, 'journal', entry)), button('Удалить', () => remove(hub, entry)))), entry.project_id);
 }
 
 export function overview(hub) {
@@ -288,7 +290,7 @@ function showDocument(hub, entry) {
   row(button('История редакций', () => showHistory(hub, entry, writable)),
     button('Копировать Markdown', () => hub.copy(entry.body)),
     writable && button('Редактировать', () => editEntry(hub, 'document', entry)),
-    writable && button('Удалить', () => remove(hub, entry)))));
+    writable && button('Удалить', () => remove(hub, entry)))), entry.project_id);
 }
 
 function searchInput(filter, refresh, placeholder) {
@@ -337,7 +339,7 @@ function showAI(hub, entry) {
       button('История', () => showHistory(hub, entry)),
       writable && button('Редактировать', () => editEntry(hub, entry.kind, entry)),
       writable && button('Удалить', () => remove(hub, entry))),
-  ));
+  ), entry.project_id);
 }
 
 export function ai(hub) {

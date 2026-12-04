@@ -41,7 +41,7 @@ test('Preview handles safe image formats and treats markup as source text', () =
 
 test('Launcher CSP authorizes the checked-in inline script via its exact hash', () => {
   const page = fs.readFileSync(require.resolve('../index.html'), 'utf8');
-  const source = page.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const source = page.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/\r\n?/g, '\n');
   const hash = createHash('sha256').update(source).digest('base64');
   assert.match(page.match(/script-src[^;]+/)[0], new RegExp(hash.replace(/[+]/g, '\\+')));
   assert.ok(!page.match(/script-src[^;]+/)[0].includes('unsafe-inline'));

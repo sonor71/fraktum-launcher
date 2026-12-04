@@ -76,7 +76,15 @@ async function run(action) {
   try {
     await action();
   } catch (error) {
-    toast(errorText(error), true);
+    if (dialog.open) {
+      let alert = dialogBody.querySelector('.fh-action-error');
+      if (!alert) {
+        alert = el('p', { class: 'fh-form-error fh-action-error', role: 'alert' });
+        dialogBody.prepend(alert);
+      }
+      alert.textContent = errorText(error);
+      alert.scrollIntoView({ block: 'nearest' });
+    } else toast(errorText(error), true);
   }
 }
 
@@ -195,6 +203,9 @@ async function refresh() {
         member = own;
         if (projectId && !project(projectId)) projectId = '';
         if (dialog.open && !canReadScope(dialogScope)) closeDialog();
+        else if (dialog.open) {
+          for (const node of dialogBody.querySelectorAll('[data-fhub-refresh]')) node.dispatchEvent(new Event('fhub:refresh'));
+        }
         loaded = true;
         loading = false;
         render(false);
@@ -219,7 +230,7 @@ function scheduleRefresh() {
 function render(force = true) {
   if (!visible || !member) return;
   const focused = document.activeElement;
-  if (!force && (dragging || (root.contains(focused) && focused.matches('input, textarea, select')))) {
+  if (!force && (dragging || ((content.contains(focused) || header.contains(focused)) && focused.matches('input, textarea, select')))) {
     renderPending = true;
     return;
   }

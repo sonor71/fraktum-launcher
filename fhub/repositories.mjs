@@ -13,7 +13,7 @@ function showVersions(hub, entry) {
   hub.dialog(entry.title, stack(row(
     writable && button('Переименовать', () => editEntry(hub, 'file', entry)),
     writable && button('Удалить', () => hub.confirm('Удалить файл', `Удалить «${entry.title}»?`, () => hub.save({ ...entry, removed: true }))),
-  ), panel));
+  ), panel), entry.project_id);
 
   void hub.command('versions', entry.id).then((versions) => {
     const current = entry.attrs.current_version;
@@ -123,7 +123,12 @@ export function repositories(hub) {
       }, false, { class: 'fh-entry-link', 'aria-expanded': 'false' });
       return stack(row(button(`▾ ${entry.title}`, () => {
         filter.expanded.delete(entry.id);
-        if (folders.get(filter.folder) && path(folders.get(filter.folder)).startsWith(path(entry))) filter.folder = entry.parent_id;
+        for (let selected = folders.get(filter.folder); selected; selected = folders.get(selected.parent_id)) {
+          if (selected.id === entry.id) {
+            filter.folder = entry.parent_id;
+            break;
+          }
+        }
         hub.render();
       }, false, { class: 'fh-entry-link', 'aria-expanded': 'true' }),
       button('Выбрать', () => { filter.folder = entry.id; hub.render(); }, false, { 'aria-label': `Выбрать папку ${entry.title}` })),
