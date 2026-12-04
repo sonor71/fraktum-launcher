@@ -10,15 +10,7 @@
   gap: 0;
   padding: 0;
 }
-#launcherContent:has(#fhubWorkspace:not([hidden])) > .topbar {
-  flex: 0 0 auto;
-  min-height: 51px;
-  padding: 6px 16px;
-  justify-content: flex-end;
-  background: #101725;
-  border-bottom: 1px solid #222e42;
-}
-#launcherContent:has(#fhubWorkspace:not([hidden])) > .topbar .title { display: none }
+#launcherContent:has(#fhubWorkspace:not([hidden])) > .topbar { display: none }
 
 #fhubWorkspace {
   --fh-surface: #121b2a;
@@ -86,6 +78,8 @@
   border-bottom: 1px solid var(--fh-line);
   padding: 9px 14px;
 }
+.fh-top .chip { font-size: 13px; margin-left: 3px }
+.fh-top .chip-name { max-width: 134px }
 .fh-top select { width: min(215px, 42vw) }
 .fh-product { display: flex; align-items: baseline; gap: 8px }
 .fh-product strong { font-size: 19px; line-height: 1; letter-spacing: -.03em }

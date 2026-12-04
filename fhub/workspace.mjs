@@ -6,6 +6,8 @@ import { badge, button, el, muted, pane, row, select, stack } from './ui.mjs';
 const root = document.querySelector('#fhubWorkspace');
 const navButton = document.querySelector('#btnFHub');
 const game = document.querySelector('#launcherGame');
+const userChip = document.querySelector('#userChip');
+const launcherTopbar = userChip.parentElement;
 const gameButtons = [...document.querySelectorAll('#btnNovel, #btnCards')];
 const empty = () => ({ entries: [], members: [], grants: [], activity: [], timeline: [], attachmentNames: [] });
 const tabs = [
@@ -243,7 +245,8 @@ function render(force = true) {
   header.replaceChildren(el('div', { class: 'fh-product' }, el('strong', null, 'FHub'), el('span', null, 'Alpha 0.1')),
     row(projectPicker, selection && badge(selection.attrs.version || 'Версия не задана')),
     row(badge(loaded ? `${count} онлайн` : 'Онлайн-статус…', count ? 'online' : ''),
-      el('span', { class: `fh-signal ${syncState}`, title: syncState === 'live' ? 'Realtime подключён' : 'Периодическое обновление' })));
+      el('span', { class: `fh-signal ${syncState}`, title: syncState === 'live' ? 'Realtime подключён' : 'Периодическое обновление' }),
+      userChip));
   sidebar.replaceChildren(...tabs.map(([key, title, icon]) => button([
     el('span', { class: 'fh-nav-icon', 'aria-hidden': 'true' }, icon), title,
   ], () => go(key), false, { class: `fh-nav-item${section === key ? ' selected' : ''}`, 'aria-current': section === key ? 'page' : null })));
@@ -304,6 +307,7 @@ function hide() {
   closeDialog();
   visible = false;
   root.hidden = true;
+  launcherTopbar.append(userChip);
   game.hidden = false;
   navButton.classList.remove('active');
   gameButton.classList.add('active');
