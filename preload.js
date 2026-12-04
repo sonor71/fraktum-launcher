@@ -916,3 +916,21 @@ const sbApi = Object.freeze(Object.fromEntries(
 contextBridge.exposeInMainWorld('launcher', launcherApi);
 contextBridge.exposeInMainWorld('api', launcherApi);
 contextBridge.exposeInMainWorld('sb', sbApi);
+
+// Card-game windows share this preload. The main process also verifies the exact frame.
+if (window.location.protocol === 'file:' && !window.location.search) {
+  contextBridge.exposeInMainWorld('fhub', Object.freeze({
+    async connect() {
+      const session = await getSession();
+      return ipcRenderer.invoke('fhub:auth', session?.access_token || null);
+    },
+    disconnect: () => ipcRenderer.invoke('fhub:auth', null),
+    command: (operation, value) => ipcRenderer.invoke('fhub:command', operation, value),
+    subscribe(callback) {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, event) => callback(event);
+      ipcRenderer.on('fhub:change', listener);
+      return () => ipcRenderer.removeListener('fhub:change', listener);
+    },
+  }));
+}

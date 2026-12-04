@@ -1,0 +1,64 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+const { readFHubConfig } = require('../fhub/config.cjs');
+const { filename, preview } = require('../fhub/main.cjs');
+
+const config = { url: 'https://hub.example.org', publishableKey: 'sb_publishable_for_test' };
+
+test('FHub accepts a configured public key and URL, with local loopback for development', () => {
+  assert.deepEqual(readFHubConfig(config, {}), { url: config.url, key: config.publishableKey });
+  assert.equal(readFHubConfig({}, {}), null);
+});
+
+test('FHub environment configuration rejects unsafe URL and secrets', () => {
+  assert.equal(readFHubConfig(config, { FHUB_SUPABASE_URL: 'http://127.0.0.1:54321' }).url, 'http://127.0.0.1:54321');
+  for (const url of ['http://example.org', 'file:///server', 'https://user:pass@server', 'https://server/?token=0']) {
+    assert.throws(() => readFHubConfig({ ...config, url }, {}));
+  }
+  assert.throws(() => readFHubConfig({ ...config, publishableKey: 'sb_secret_for_test' }, {}));
+  const servicePayload = Buffer.from('{"role":"service_role"}').toString('base64url');
+  assert.throws(() => readFHubConfig({ ...config, publishableKey: `header.${servicePayload}.signature` }, {}));
+});
+
+test('File names remain within a single portable path component', () => {
+  for (const name of ['', '.', '..', '../file', '..\\file', 'file/name', 'file:stream', 'CON.txt', 'LPT²', 'trailing.', 'x\n']) {
+    assert.throws(() => filename(name), name);
+  }
+  assert.equal(filename('Спрайт 12.png'), 'Спрайт 12.png');
+});
+
+test('Preview handles safe image formats and treats markup as source text', () => {
+  const png = Buffer.from('89504e470d0a1a0a00000000', 'hex');
+  assert.equal(preview(png, 'texture.png').mime, 'image/png');
+  assert.deepEqual(preview(Buffer.from('<html><body>Source</body></html>'), 'source.html'),
+    { text: '<html><body>Source</body></html>' });
+  assert.equal(preview(Buffer.from([0x50, 0x4b, 0, 0xff]), 'data.zip'), null);
+});
+
+test('Launcher CSP authorizes the checked-in inline script via its exact hash', () => {
+  const page = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+  const source = page.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/\r\n?/g, '\n');
+  const hash = createHash('sha256').update(source).digest('base64');
+  assert.match(page.match(/script-src[^;]+/)[0], new RegExp(hash.replace(/[+]/g, '\\+')));
+  assert.ok(!page.match(/script-src[^;]+/)[0].includes('unsafe-inline'));
+});
+
+test('Project progress and filters are derived from persisted task state', async () => {
+  const { progress, visibleTasks, projectContext } = await import('../fhub/domain.mjs');
+  const entries = [
+    { kind: 'task', project_id: 'p1', title: 'Review', body: 'Review work', attrs: { assignee: 'u1', status: 'done', priority: 'high' } },
+    { kind: 'task', project_id: 'p1', title: 'Finish', body: '', attrs: { assignee: 'u2', status: 'working', priority: 'normal' } },
+    { kind: 'task', project_id: 'p2', title: 'Private project task', body: '', attrs: { status: 'done', priority: 'high' } },
+  ];
+  assert.equal(progress([], () => true), null);
+  const scope = visibleTasks(entries, { project: 'p1' });
+  assert.equal(progress(scope, (item) => item.attrs.status === 'done'), 50);
+  assert.deepEqual(visibleTasks(entries, { project: 'p1', member: 'u1', status: 'done', priority: 'high' }), [entries[0]]);
+  const context = projectContext({ id: 'p1', title: 'Test', attrs: { status: 'active', version: '0.1' } }, entries);
+  assert.ok(context.includes('Review work'));
+  assert.ok(!context.includes('Private project task'));
+});

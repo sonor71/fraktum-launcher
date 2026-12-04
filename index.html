@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <title>Fraktum Launcher</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob: http://127.0.0.1:* http://localhost:* https://*.supabase.co https://api.github.com https://github.com https://objects.githubusercontent.com; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' http://127.0.0.1:* http://localhost:* https://*.supabase.co https://api.github.com https://github.com https://objects.githubusercontent.com; media-src 'self' data: blob:; object-src 'none'; base-uri 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob: http://127.0.0.1:* http://localhost:* https://*.supabase.co https://api.github.com https://github.com https://objects.githubusercontent.com; script-src 'self' 'sha256-VhPOzBuq1s4o/tQbaiUcr8/F/AvER6zZHYO2ZU5+YRI='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' http://127.0.0.1:* http://localhost:* https://*.supabase.co https://api.github.com https://github.com https://objects.githubusercontent.com; media-src 'self' data: blob:; object-src 'none'; base-uri 'self';">
+  <link rel="stylesheet" href="./fhub/workspace.css">
   <style>
     :root{
       --bg:#0b1120; --panel:#0e152a; --panel2:#0b142a; --card:#0f1833;
@@ -121,12 +122,13 @@
       <nav class="nav">
         <button id="btnNovel"  class="nav-btn active">новела</button>
         <button id="btnCards"  class="nav-btn">карточная игра</button>
+        <button id="btnFHub" class="nav-btn" hidden>FHub</button>
       </nav>
-      <div class="side-note">Fraktum Launcher v0.1.2</div>
+      <div class="side-note">Fraktum Launcher v1.2.0</div>
     </aside>
 
     <!-- MAIN -->
-    <main class="content">
+    <main class="content" id="launcherContent">
       <div class="topbar">
         <div class="title">какая-нибудь информация</div>
         <div id="userChip" class="chip" title="Открыть профиль">
@@ -135,6 +137,7 @@
         </div>
       </div>
 
+      <div id="launcherGame">
       <section id="hero" class="hero" style="background-image:url('./assets/novel.jpg')">
         <div class="play-wrap">
           <button id="btnPlay" class="play">играть</button>
@@ -172,6 +175,8 @@
         </div>
         <div id="saveMeta" class="muted" style="margin-top:6px">slot1: пусто | slot2: пусто</div>
       </section>
+      </div>
+      <section id="fhubWorkspace" aria-label="FHub" hidden></section>
     </main>
   </div>
 
@@ -622,7 +627,7 @@
     function applyProfile() {
       if (chipName) chipName.textContent = getDisplayName();
       if (state.profile.avatar) {
-        if (chipAva) chipAva.innerHTML = `<img src="${state.profile.avatar}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`;
+        if (chipAva) chipAva.innerHTML = `<img src="${escapeHTML(state.profile.avatar)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`;
         if (avatarPreview) { avatarPreview.src = state.profile.avatar; avatarPreview.style.display = 'block'; }
       } else {
         if (chipAva) { chipAva.innerHTML = ''; chipAva.textContent = getDisplayName().slice(0, 1).toUpperCase(); }
@@ -713,7 +718,7 @@
         const ava = document.createElement('div');
         ava.className = 'friend-ava';
         if (f.avatar_url) {
-          ava.innerHTML = `<img src="${f.avatar_url}" alt="" style="width:100%;height:100%;object-fit:cover">`;
+          ava.innerHTML = `<img src="${escapeHTML(f.avatar_url)}" alt="" style="width:100%;height:100%;object-fit:cover">`;
         }
 
         const dot = document.createElement('span');
@@ -996,12 +1001,12 @@
           return `
             <div class="friend-item">
               <div class="friend-left">
-                <div class="friend-ava">${ava ? `<img src="${ava}" alt="" style="width:100%;height:100%;object-fit:cover">` : ''}</div>
+                <div class="friend-ava">${ava ? `<img src="${escapeHTML(ava)}" alt="" style="width:100%;height:100%;object-fit:cover">` : ''}</div>
                 <span>${escapeHTML(name)}</span>
               </div>
               <div class="row" style="gap:6px">
-                <button class="btn primary" data-acc="${req.id}" style="padding:6px 10px">принять</button>
-                <button class="btn" data-rej="${req.id}" style="padding:6px 10px">отклонить</button>
+                <button class="btn primary" data-acc="${escapeHTML(req.id)}" style="padding:6px 10px">принять</button>
+                <button class="btn" data-rej="${escapeHTML(req.id)}" style="padding:6px 10px">отклонить</button>
               </div>
             </div>`;
         }).join('');
@@ -1012,7 +1017,7 @@
           return `
             <div class="friend-item">
               <div class="friend-left">
-                <div class="friend-ava">${ava ? `<img src="${ava}" alt="" style="width:100%;height:100%;object-fit:cover">` : ''}</div>
+                <div class="friend-ava">${ava ? `<img src="${escapeHTML(ava)}" alt="" style="width:100%;height:100%;object-fit:cover">` : ''}</div>
                 <span>${escapeHTML(name)}</span>
               </div>
               <span class="muted">ожидает</span>
@@ -1272,5 +1277,6 @@
     });
   })();
   </script>
+  <script type="module" src="./fhub/workspace.mjs"></script>
 </body>
 </html>

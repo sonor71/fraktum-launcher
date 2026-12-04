@@ -1,0 +1,386 @@
+import { online, projectContext, roles } from './domain.mjs';
+import { ai, journal, knowledge, overview, projects, tasks, team } from './views.mjs';
+import { repositories } from './repositories.mjs';
+import { badge, button, el, muted, pane, row, select, stack } from './ui.mjs';
+
+const root = document.querySelector('#fhubWorkspace');
+const navButton = document.querySelector('#btnFHub');
+const game = document.querySelector('#launcherGame');
+const userChip = document.querySelector('#userChip');
+const launcherTopbar = userChip.parentElement;
+const gameButtons = [...document.querySelectorAll('#btnNovel, #btnCards')];
+const empty = () => ({ entries: [], members: [], grants: [], activity: [], timeline: [], attachmentNames: [] });
+const tabs = [
+  ['overview', 'Обзор', '◈', overview], ['projects', 'Проекты', '◫', projects],
+  ['repositories', 'Репозитории', '⌘', repositories], ['tasks', 'Задачи', '▤', tasks],
+  ['journal', 'Журнал разработки', '≡', journal], ['knowledge', 'База знаний', '▣', knowledge],
+  ['team', 'Команда', '◉', team], ['ai', 'AI-центр', '✦', ai], ['settings', 'Настройки', '⚙', settings],
+];
+
+const header = el('header', { class: 'fh-top' });
+const sidebar = el('nav', { class: 'fh-nav', 'aria-label': 'Разделы FHub' });
+const content = el('div', { class: 'fh-content' });
+const message = el('p', { class: 'fh-message', role: 'status', hidden: true });
+const dialog = el('dialog', { class: 'fh-dialog', 'aria-labelledby': 'fhub-dialog-title' });
+const dialogTitle = el('h2', { id: 'fhub-dialog-title' });
+const dialogBody = el('div', { class: 'fh-dialog-body' });
+dialog.append(el('header', null, dialogTitle, button('Закрыть', closeDialog)), dialogBody);
+dialog.addEventListener('close', () => { if (!dialog.open) dialogBody.replaceChildren(); });
+root.append(header, message, el('div', { class: 'fh-shell' }, sidebar, content), dialog);
+
+let data = empty();
+let member = null;
+let loading = false;
+let loaded = false;
+let visible = false;
+let section = 'overview';
+let projectId = '';
+let gameButton = gameButtons[0];
+let syncing = false;
+let refreshPending = false;
+let syncState = 'offline';
+let authVersion = 0;
+let messageTimer;
+let renderPending = false;
+let dragging = false;
+let dialogScope = null;
+let dialogSerial = 0;
+let refreshTimer;
+const filters = {
+  tasks: { member: '', project: '', priority: '', status: '' },
+  journal: { type: '' }, knowledge: { query: '', category: '' }, ai: { query: '', category: '' },
+  repositories: { query: '', folder: null, expanded: new Set() },
+};
+
+function settings(hub) {
+  return stack(el('h2', null, 'Настройки'), pane('Аккаунт FHub', row(hub.member.name, badge(roles[hub.member.role])),
+    muted('FHub использует аккаунт Fraktum Launcher. Настройки профиля доступны в лаунчере.'),
+    button('Копировать UUID аккаунта', () => hub.copy(hub.member.id))),
+  pane('Синхронизация', row(badge(syncState === 'live' ? 'Realtime подключён' : 'Периодическое обновление', syncState === 'live' ? 'online' : ''),
+    button('Обновить данные', () => hub.run(refresh)), button('Открыть команду', () => hub.go('team')))));
+}
+
+function errorText(error) {
+  return String(error?.message || error || 'Не удалось выполнить операцию')
+    .replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+    .replace(/Failed to fetch|fetch failed|NetworkError/gi, 'Соединение с FHub недоступно');
+}
+
+function toast(value, error = false) {
+  message.hidden = false;
+  message.textContent = value;
+  message.classList.toggle('error', error);
+  clearTimeout(messageTimer);
+  if (!error) messageTimer = setTimeout(() => { message.hidden = true; }, 3500);
+}
+
+async function run(action) {
+  try {
+    await action();
+  } catch (error) {
+    if (dialog.open) {
+      let alert = dialogBody.querySelector('.fh-action-error');
+      if (!alert) {
+        alert = el('p', { class: 'fh-form-error fh-action-error', role: 'alert' });
+        dialogBody.prepend(alert);
+      }
+      alert.textContent = errorText(error);
+      alert.scrollIntoView({ block: 'nearest' });
+    } else toast(errorText(error), true);
+  }
+}
+
+function openDialog(title, body, scope = projectId) {
+  dialogSerial += 1;
+  dialogScope = scope;
+  dialogTitle.textContent = title;
+  dialogBody.replaceChildren(body);
+  dialogBody.scrollTop = 0;
+  if (!dialog.open) dialog.showModal();
+  else (dialogBody.querySelector('input:not([type=hidden]), textarea, select, button') || dialog.querySelector('button')).focus();
+}
+
+function closeDialog() {
+  dialogSerial += 1;
+  dialogScope = null;
+  if (dialog.open) dialog.close();
+  dialogBody.replaceChildren();
+}
+
+function form(title, node, submit, verb = 'Сохранить') {
+  const error = el('p', { class: 'fh-form-error', role: 'alert', hidden: true });
+  const primary = el('button', { type: 'submit', class: 'fh-button primary' }, verb);
+  node.append(error, row(primary, button('Отмена', closeDialog)));
+  openDialog(title, node);
+  const serial = dialogSerial;
+  node.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    primary.disabled = true;
+    primary.textContent = 'Выполняется…';
+    error.hidden = true;
+    try {
+      await submit();
+      if (serial === dialogSerial) closeDialog();
+      await refresh();
+    } catch (failure) {
+      error.textContent = errorText(failure);
+      error.hidden = false;
+    } finally {
+      primary.disabled = false;
+      primary.textContent = verb;
+    }
+  });
+}
+
+function confirm(title, description, submit) {
+  form(title, el('form', { class: 'fh-form' }, el('p', null, description)), submit, 'Подтвердить');
+}
+
+function project(id) {
+  return data.entries.find((entry) => entry.kind === 'project' && entry.id === id);
+}
+
+function entries(kind, projectId = '') {
+  return data.entries.filter((entry) => entry.kind === kind && (!projectId || entry.project_id === projectId));
+}
+
+function memberName(id) {
+  return id ? data.members.find((item) => item.id === id)?.name || 'Участник' : 'Не назначен';
+}
+
+function manager() { return Boolean(member && ['owner', 'admin'].includes(member.role)); }
+function hasGrant(id, project) {
+  return data.grants.some((grant) => grant.member_id === id && grant.project_id === project);
+}
+
+function canWrite(projectId) {
+  if (!member || member.role === 'observer') return false;
+  if (projectId == null) return true;
+  const item = project(projectId);
+  return Boolean(item && item.attrs.status !== 'archived' && (manager() || hasGrant(member.id, projectId)));
+}
+
+function chooseProject(id) {
+  if (id !== projectId) {
+    projectId = id || '';
+    filters.tasks.project = '';
+    filters.repositories.folder = null;
+    filters.repositories.query = '';
+    filters.repositories.expanded.clear();
+  }
+  render();
+}
+
+function go(key, id = projectId) {
+  section = key;
+  content.scrollTop = 0;
+  chooseProject(id);
+}
+
+function canReadScope(scope) {
+  if (!scope) return true;
+  return Boolean(project(scope) && (manager() || hasGrant(member.id, scope)));
+}
+
+async function refresh() {
+  if (!visible || !member) return;
+  if (syncing) {
+    refreshPending = true;
+    return;
+  }
+  syncing = true;
+  const current = authVersion;
+  try {
+    do {
+      refreshPending = false;
+      try {
+        const response = await hub.command('snapshot');
+        if (current !== authVersion || !member || !visible) return;
+        const own = response.members.find((person) => person.id === member.id && person.active);
+        if (!own) {
+          reset();
+          return;
+        }
+        data = response;
+        member = own;
+        if (projectId && !project(projectId)) projectId = '';
+        if (dialog.open && !canReadScope(dialogScope)) closeDialog();
+        else if (dialog.open) {
+          for (const node of dialogBody.querySelectorAll('[data-fhub-refresh]')) node.dispatchEvent(new Event('fhub:refresh'));
+        }
+        loaded = true;
+        loading = false;
+        render(false);
+      } catch (error) {
+        if (current !== authVersion || !visible) return;
+        loading = false;
+        render(false);
+        toast(errorText(error), true);
+      }
+    } while (refreshPending);
+  } finally {
+    syncing = false;
+    if (refreshPending && visible && member) scheduleRefresh();
+  }
+}
+
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => void refresh(), 250);
+}
+
+function render(force = true) {
+  if (!visible || !member) return;
+  const focused = document.activeElement;
+  if (!force && (dragging || ((content.contains(focused) || header.contains(focused)) && focused.matches('input, textarea, select')))) {
+    renderPending = true;
+    return;
+  }
+  renderPending = false;
+  const selection = project(projectId);
+  const count = data.members.filter((person) => online(person) && (!projectId ||
+    ['owner', 'admin'].includes(person.role) || hasGrant(person.id, projectId))).length;
+  const projectPicker = select([['', 'Все проекты'], ...hub.projects().map((entry) => [entry.id, entry.title])], projectId,
+    { 'aria-label': 'Текущий проект', onchange: (event) => chooseProject(event.target.value) });
+  header.replaceChildren(el('div', { class: 'fh-product' }, el('strong', null, 'FHub'), el('span', null, 'Alpha 0.1')),
+    row(projectPicker, selection && badge(selection.attrs.version || 'Версия не задана')),
+    row(badge(loaded ? `${count} онлайн` : 'Онлайн-статус…', count ? 'online' : ''),
+      el('span', { class: `fh-signal ${syncState}`, title: syncState === 'live' ? 'Realtime подключён' : 'Периодическое обновление' }),
+      userChip));
+  sidebar.replaceChildren(...tabs.map(([key, title, icon]) => button([
+    el('span', { class: 'fh-nav-icon', 'aria-hidden': 'true' }, icon), title,
+  ], () => go(key), false, { class: `fh-nav-item${section === key ? ' selected' : ''}`, 'aria-current': section === key ? 'page' : null })));
+  const active = tabs.find(([key]) => key === section);
+  content.replaceChildren(loading ? el('p', { class: 'fh-empty', role: 'status' }, 'Загружаем рабочую область…') :
+    loaded ? active[3](hub) : pane('Рабочая область недоступна', button('Повторить', () => hub.run(refresh), true)));
+}
+
+async function upload(files, project, folder, note, onUploaded) {
+  const selected = [...files];
+  if (!selected.length) return true;
+  if (!canWrite(project)) throw new Error('Выберите доступный проект');
+  if (selected.some((file) => file.size > 25 * 1024 * 1024)) throw new Error('Допустимый размер файла до 25 МиБ');
+  for (const file of selected) {
+    const version = await hub.command('upload', { project, folder, note, name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
+    onUploaded?.(version, file);
+  }
+  await refresh();
+  return true;
+}
+
+const hub = {
+  get data() { return data; },
+  get member() { return member; },
+  get projectId() { return projectId; },
+  filters, entries, project, projects: () => [...entries('project')].sort((a, b) => a.title.localeCompare(b.title)),
+  memberName, manager, hasGrant, canWrite,
+  assignees: (projectId) => data.members.filter((person) => person.active && (['owner', 'admin'].includes(person.role) ||
+    person.role === 'developer' && hasGrant(person.id, projectId))),
+  attachmentName: (id) => data.attachmentNames.find((version) => version.id === id)?.fhub_entries?.title || 'Вложение',
+  render, go, chooseProject, refresh, run, errorText, upload,
+  dialog: openDialog, closeDialog, form, confirm,
+  command: (operation, value) => window.fhub.command(operation, value),
+  async save(entry) {
+    const saved = await hub.command('save', entry);
+    scheduleRefresh();
+    return saved;
+  },
+  copy: (value) => run(async () => { await navigator.clipboard.writeText(value); toast('Скопировано'); }),
+  copyContext: (project) => project && hub.copy(projectContext(project, data.entries)),
+};
+
+function show() {
+  if (!member || visible) return;
+  visible = true;
+  gameButton = gameButtons.find((button) => button.classList.contains('active')) || gameButtons[0];
+  gameButton.classList.remove('active');
+  game.hidden = true;
+  root.hidden = false;
+  navButton.classList.add('active');
+  loading = !loaded;
+  render();
+  void refresh();
+}
+
+function hide() {
+  if (!visible) return;
+  closeDialog();
+  visible = false;
+  root.hidden = true;
+  launcherTopbar.append(userChip);
+  game.hidden = false;
+  navButton.classList.remove('active');
+  gameButton.classList.add('active');
+}
+
+function reset() {
+  authVersion += 1;
+  member = null;
+  data = empty();
+  loaded = false;
+  syncing = false;
+  refreshPending = false;
+  header.replaceChildren();
+  sidebar.replaceChildren();
+  content.replaceChildren();
+  message.hidden = true;
+  message.textContent = '';
+  projectId = '';
+  section = 'overview';
+  filters.tasks = { member: '', project: '', priority: '', status: '' };
+  filters.journal.type = '';
+  filters.knowledge = { query: '', category: '' };
+  filters.ai = { query: '', category: '' };
+  filters.repositories = { query: '', folder: null, expanded: new Set() };
+  hide();
+  navButton.hidden = true;
+}
+
+async function authenticate() {
+  const check = ++authVersion;
+  try {
+    const authorized = await window.fhub.connect();
+    if (check !== authVersion) return;
+    if (!authorized) {
+      reset();
+      return;
+    }
+    if (member && member.id !== authorized.id) reset();
+    member = authorized;
+    navButton.hidden = false;
+    if (visible) scheduleRefresh();
+  } catch (error) {
+    if (check !== authVersion) return;
+    const wasOpen = visible;
+    reset();
+    if (wasOpen) window.alert(errorText(error));
+  }
+}
+
+if (window.fhub) {
+  navButton.addEventListener('click', show);
+  for (const button of gameButtons) button.addEventListener('click', hide, { capture: true });
+  content.addEventListener('dragstart', () => { dragging = true; });
+  content.addEventListener('dragend', () => { dragging = false; if (renderPending) render(false); });
+  root.addEventListener('focusout', () => { if (renderPending) setTimeout(() => render(false), 0); });
+  window.fhub.subscribe((event) => {
+    if (event === 'denied') reset();
+    else {
+      if (event !== 'data') syncState = event;
+      if (visible) scheduleRefresh();
+    }
+  });
+  window.sb?.onAuthStateChange(({ event, user }) => {
+    if (event === 'SIGNED_OUT' || (!user && event !== 'ERROR')) {
+      reset();
+      void window.fhub.disconnect();
+    } else if (user && ['INITIAL_SESSION', 'SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED'].includes(event)) {
+      // Supabase's auth callback runs inside its session lock.
+      setTimeout(authenticate, 0);
+    }
+  });
+  setInterval(() => {
+    if (visible) void refresh();
+    else if (member) void window.fhub.command('access').then((current) => { if (!current) reset(); }).catch(() => reset());
+  }, 30000);
+}
