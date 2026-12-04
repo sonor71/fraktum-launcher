@@ -104,5 +104,6 @@ test('Codex preview and copied output omit recognizable credentials and unselect
   assert(text.includes('Reasoner'));
   assert(!text.includes(marker));
   assert(!text.includes('Unchecked confidential'));
+  assert(!redactContext('{"database_password":"token-in-json"}').includes('token-in-json'));
   assert(!redactContext('-----BEGIN PRIVATE KEY-----\nkey material\n-----END PRIVATE KEY-----').includes('key material'));
 });

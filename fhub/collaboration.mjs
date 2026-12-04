@@ -107,7 +107,7 @@ export function mentionPicker(hub, project, input, initial = []) {
   })), chips) };
 }
 
-const secretLine = /(?:^|[^\p{L}\p{N}])(?:password|passwd|passphrase|secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|service[_ -]?role|client[_ -]?secret|authorization|парол[ья]|секрет|токен|приватн\w*\s+ключ)\s*[:=]/iu;
+const secretLine = /(?:^|[^\p{L}\p{N}])(?:password|passwd|passphrase|secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|service[_ -]?role|client[_ -]?secret|authorization|парол[ья]|секрет|токен|приватн\w*\s+ключ)["']?\s*[:=]/iu;
 export function redactContext(source) {
   return String(source || '')
     .replace(/-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|$)/gi, '[закрытый ключ скрыт]')
@@ -185,6 +185,11 @@ export function codexDialog(hub, task) {
     const load = async () => {
       const version = entry.attrs.current_version;
       if (!file.checked || state.fileText.has(version)) return;
+      if (/(?:^|\.)env(?:\.|$)|\.(?:pem|pfx|p12|key)$|(?:^|[-_.])(?:credentials|secrets)(?:[-_.]|$)/i.test(entry.title)) {
+        state.fileText.set(version, '[содержимое файла учётных данных скрыто]');
+        generate();
+        return;
+      }
       const response = await hub.command('preview', version);
       if (!scope.isConnected) return;
       state.fileText.set(version, redactContext(response?.text || '').slice(0, 4000));

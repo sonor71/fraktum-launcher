@@ -212,10 +212,13 @@ async function refresh() {
           reset();
           return;
         }
+        const oldProjects = new Set(data.entries.filter((entry) => entry.kind === 'project').map((entry) => entry.id));
+        for (const entry of response.entries) if (entry.kind === 'project') oldProjects.delete(entry.id);
+        const scopeChanged = oldProjects.size > 0 || own.role !== member.role;
         data = response;
         member = own;
         if (projectId && !project(projectId)) projectId = '';
-        if (dialog.open && !canReadScope(dialogScope)) closeDialog();
+        if (dialog.open && (!canReadScope(dialogScope) || (scopeChanged && !dialogScope))) closeDialog();
         else if (dialog.open) {
           for (const node of dialogBody.querySelectorAll('[data-fhub-refresh]')) node.dispatchEvent(new Event('fhub:refresh'));
         }
@@ -225,6 +228,7 @@ async function refresh() {
       } catch (error) {
         if (current !== authVersion || !visible) return;
         loading = false;
+        if (/fetch|network|timeout|jwt|sess(?:ion|ии)|сеанс/i.test(String(error?.message))) syncState = 'offline';
         render(false);
         toast(errorText(error), true);
       }
@@ -363,6 +367,8 @@ function reset() {
   member = null;
   data = empty();
   loaded = false;
+  syncState = 'offline';
+  transfers.clear();
   syncing = false;
   refreshPending = false;
   header.replaceChildren();
