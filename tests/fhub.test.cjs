@@ -107,3 +107,15 @@ test('Codex preview and copied output omit recognizable credentials and unselect
   assert(!redactContext('{"database_password":"token-in-json"}').includes('token-in-json'));
   assert(!redactContext('-----BEGIN PRIVATE KEY-----\nkey material\n-----END PRIVATE KEY-----').includes('key material'));
 });
+
+
+test('FHub defaults to existing Launcher Auth and forbids shared-token service overrides', () => {
+  const { resolveFHubConfig } = require('../fhub/config.cjs');
+  const { SUPABASE_URL } = require('../fhub/launcher-auth.cjs');
+  const defaultConfig = resolveFHubConfig(undefined, {});
+  assert.equal(defaultConfig.url, SUPABASE_URL);
+  assert.equal(defaultConfig.sharedAuth, true);
+  assert.equal(resolveFHubConfig(config, {}).sharedAuth, false);
+  assert.throws(() => resolveFHubConfig({ url: SUPABASE_URL, publishableKey: defaultConfig.key,
+    storageUrl: 'https://other.example.org/storage/v1' }, {}));
+});

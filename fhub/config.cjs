@@ -1,5 +1,7 @@
 'use strict';
 
+const { SUPABASE_URL, SUPABASE_ANON_KEY } = require('./launcher-auth.cjs');
+
 function publicKey(value) {
   if (typeof value !== 'string' || value.length > 4096) return false;
   if (/^sb_publishable_[A-Za-z0-9_-]+$/.test(value)) return true;
@@ -51,4 +53,15 @@ function serviceUrl(value, config, service) {
   return address.href;
 }
 
-module.exports = { readFHubConfig, serviceUrl };
+function resolveFHubConfig(config, env = process.env) {
+  const resolved = readFHubConfig(config, env) || readFHubConfig({
+    url: SUPABASE_URL, publishableKey: SUPABASE_ANON_KEY,
+  }, {});
+  const sharedAuth = resolved.url === SUPABASE_URL;
+  // Never send the shared user JWT to a custom service.
+  if (sharedAuth && (resolved.authUrl || resolved.storageUrl || resolved.realtimeUrl)) {
+    throw new Error('В общем проекте FHub нельзя переопределять маршруты служб');
+  }
+  return { ...resolved, sharedAuth };
+}
+module.exports = { readFHubConfig, resolveFHubConfig, serviceUrl };

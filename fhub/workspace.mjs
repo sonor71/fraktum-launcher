@@ -257,7 +257,7 @@ function render(force = true) {
     ['owner', 'admin'].includes(person.role) || hasGrant(person.id, projectId))).length;
   const projectPicker = select([['', 'Все проекты'], ...hub.projects().map((entry) => [entry.id, entry.title])], projectId,
     { 'aria-label': 'Текущий проект', onchange: (event) => chooseProject(event.target.value) });
-  header.replaceChildren(el('div', { class: 'fh-product' }, el('strong', null, 'FHub'), el('span', null, '1.2.1')),
+  header.replaceChildren(el('div', { class: 'fh-product' }, el('strong', null, 'FHub'), el('span', null, '1.2.2')),
     row(projectPicker, selection && badge(selection.attrs.version || 'Версия не задана')),
     row(loaded && button('Поиск', () => searchDialog(hub), false, { title: 'Ctrl+K' }),
       loaded && button(data.unread ? `Уведомления · ${data.unread}` : 'Уведомления', () => notificationDialog(hub)),

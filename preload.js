@@ -8,8 +8,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 let createClientMaybe = null;
 let supabase = null;
 
-const SUPABASE_URL = 'https://bvnbqjhgnlvthkluddfj.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ2bmJxamhnbmx2dGhrbHVkZGZqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTgxMjcwNjYsImV4cCI6MjA3MzcwMzA2Nn0.TB-qIFbtL_d5Gno99JdttsS2LdyC6z_9n0WN_Uj9QLY';
+const { SUPABASE_URL, SUPABASE_ANON_KEY } = require('./fhub/launcher-auth.cjs');
 
 function getSupabaseProjectRef() {
   try {
