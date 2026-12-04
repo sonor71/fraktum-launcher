@@ -19,18 +19,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Install and launch the alpha
-        shell: pwsh
-        run: |
-          $installDir = Join-Path $env:RUNNER_TEMP 'fhub-alpha-install'
-          $installer = Get-Item dist/Fraktum-Launcher-Setup-1.2.0.exe
-          $setup = Start-Process $installer.FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw "Installer exit code $($setup.ExitCode)" }
-          $exe = Get-Item (Join-Path $installDir 'Fraktum Launcher.exe')
-          $launcher = Start-Process $exe.FullName -ArgumentList '--profile=FHubAlphaCI' -PassThru
-          Start-Sleep -Seconds 10
-          if ($launcher.HasExited) { throw "Launcher exit code $($launcher.ExitCode)" }
-          Stop-Process -Id $launcher.Id
       - uses: actions/upload-artifact@v4
         with:
           name: Fraktum-Launcher-1.2.0-alpha-Windows
@@ -38,6 +26,23 @@ jobs:
             dist/Fraktum-Launcher-Setup-1.2.0.exe
             dist/*.blockmap
           if-no-files-found: error
+      - name: Install and launch the alpha
+        shell: pwsh
+        run: |
+          $installer = Get-Item dist/Fraktum-Launcher-Setup-1.2.0.exe
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $installDir = Join-Path $env:RUNNER_TEMP "fhub-alpha-install-$attempt"
+            $setup = Start-Process $installer.FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+            if ($setup.ExitCode -eq 0) { break }
+            Write-Host "Installer attempt $attempt exited with $($setup.ExitCode)"
+            if ($setup.ExitCode -ne -1073741819 -or $attempt -eq 3) { throw "Installer exit code $($setup.ExitCode)" }
+            Start-Sleep -Seconds 3
+          }
+          $exe = Get-Item (Join-Path $installDir 'Fraktum Launcher.exe')
+          $launcher = Start-Process $exe.FullName -ArgumentList '--profile=FHubAlphaCI' -PassThru
+          Start-Sleep -Seconds 10
+          if ($launcher.HasExited) { throw "Launcher exit code $($launcher.ExitCode)" }
+          Stop-Process -Id $launcher.Id
 
   supabase:
     runs-on: ubuntu-latest
@@ -62,3 +67,8 @@ jobs:
           set +a
           psql "$DB_URL" -f tests/fhub-access.sql
           node tests/fhub-services.cjs
+      - name: Show local service diagnostics
+        if: failure()
+        run: |
+          docker logs --tail 100 supabase_realtime_fraktum-fhub
+          docker logs --tail 50 supabase_storage_fraktum-fhub

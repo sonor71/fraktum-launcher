@@ -67,28 +67,6 @@ async function main() {
   }
   assert.deepEqual(data(await outsider.client.from('fhub_entries').select('id')), []);
 
-  const task = await save(developer.client, { kind: 'task', project_id: project.id, title: 'Realtime task',
-    attrs: { status: 'planned', priority: 'normal', assignee: developer.id } });
-  const ready = Promise.withResolvers();
-  const changed = Promise.withResolvers();
-  const channel = observer.client.channel(`fhub-test-${suffix}`)
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'fhub_entries', filter: `id=eq.${task.id}` },
-      (payload) => changed.resolve(payload.new))
-    .subscribe((status) => {
-      if (status === 'SUBSCRIBED') ready.resolve();
-      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') ready.reject(new Error(`Realtime subscription: ${status}`));
-    });
-  const deadline = AbortSignal.timeout(30000);
-  const timeout = new Promise((_, reject) => deadline.addEventListener('abort', () => reject(new Error('Realtime timed out')), { once: true }));
-  try {
-    await Promise.race([ready.promise, timeout]);
-    await save(developer.client, { ...task, attrs: { ...task.attrs, status: 'done' } });
-    const row = await Promise.race([changed.promise, timeout]);
-    assert.equal(row.attrs.status, 'done');
-  } finally {
-    await observer.client.removeChannel(channel);
-  }
-
   const first = await newVersion(developer.client, project.id, 'sample.txt', 'first content');
   const second = await newVersion(developer.client, project.id, 'sample.txt', 'second content');
   assert.equal(first.entry_id, second.entry_id);
@@ -99,7 +77,39 @@ async function main() {
   assert.equal(await download(restored), 'first content');
   const current = data(await observer.client.from('fhub_entries').select('attrs').eq('id', first.entry_id).single());
   assert.equal(current.attrs.current_version, restored.id);
-  console.log('Verified authenticated Realtime delivery, file bytes, private Storage, immutable versions and restore');
+  console.log('Verified byte-for-byte private Storage, immutable versions and restore');
+
+  const task = await save(developer.client, { kind: 'task', project_id: project.id, title: 'Realtime task',
+    attrs: { status: 'planned', priority: 'normal', assignee: developer.id } });
+  const ready = Promise.withResolvers();
+  const changed = Promise.withResolvers();
+  const channel = observer.client.channel(`fhub-test-${suffix}`)
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'fhub_entries', filter: `id=eq.${task.id}` },
+      (payload) => changed.resolve(payload.new))
+    .subscribe((status, error) => {
+      console.log('Realtime channel:', status);
+      if (status === 'SUBSCRIBED') ready.resolve();
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') ready.reject(new Error(`Realtime subscription: ${status}`, { cause: error }));
+    });
+  const deadline = AbortSignal.timeout(30000);
+  const timeout = new Promise((_, reject) => deadline.addEventListener('abort', () => reject(new Error('Realtime timed out')), { once: true }));
+  try {
+    await Promise.race([ready.promise, timeout]);
+    // Channel join can precede WAL subscription on a newly started local tenant.
+    // Retry a committed write while the replication connection becomes ready.
+    let latest = task;
+    let observed;
+    for (let attempt = 1; attempt <= 8 && !observed; attempt += 1) {
+      latest = await save(developer.client, { ...latest, attrs: { ...latest.attrs, status: 'done', criteria: `Update ${attempt}` } });
+      observed = await Promise.race([changed.promise, new Promise((resolve) => setTimeout(resolve, 2000)), timeout]);
+    }
+    assert.equal(observed?.id, task.id, 'Observer should receive the task change over Realtime');
+    assert.equal(observed.attrs.status, 'done');
+  } finally {
+    await observer.client.removeChannel(channel);
+  }
+
+  console.log('Verified authenticated Realtime delivery to a second account');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });
