@@ -1,6 +1,6 @@
 {
   "name": "fraktum-launcher",
-  "version": "1.1.11",
+  "version": "1.2.0",
   "description": "Fraktum Game Launcher",
   "main": "main.js",
   "author": "Fraktum Studio",
@@ -13,14 +13,16 @@
     "start": "electron .",
     "dev": "electron .",
     "clean": "rimraf dist build",
-    "build": "electron-builder --win",
+    "test": "node --test tests/fhub.test.cjs",
+    "build": "electron-builder --win --publish never",
     "dist": "electron-builder --win --publish always"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.76.1",
+    "@supabase/supabase-js": "2.76.1",
     "electron-log": "^4.4.8",
     "electron-updater": "^6.6.2",
-    "extract-zip": "^2.0.1"
+    "extract-zip": "^2.0.1",
+    "ws": "8.18.3"
   },
   "devDependencies": {
     "electron": "^28.2.0",
@@ -38,11 +40,14 @@
       "**/*",
       "!node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}",
       "!node_modules/.bin",
-      "!**/*.map"
+      "!**/*.map",
+      "!supabase/**/*",
+      "!tests/**/*",
+      "!launcher.config.json"
     ],
     "win": {
       "target": "nsis",
-      "icon": "icon.ico"
+      "icon": "assets/logo-32.png"
     },
     "nsis": {
       "oneClick": false,

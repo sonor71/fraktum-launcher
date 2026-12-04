@@ -1,0 +1,40 @@
+name: FHub alpha checks
+
+on:
+  push:
+    branches: [fhub-alpha]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Install and launch the alpha
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'fhub-alpha-install'
+          $installer = Get-Item dist/Fraktum-Launcher-Setup-1.2.0.exe
+          $setup = Start-Process $installer.FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exit code $($setup.ExitCode)" }
+          $exe = Get-Item (Join-Path $installDir 'Fraktum Launcher.exe')
+          $launcher = Start-Process $exe.FullName -ArgumentList '--profile=FHubAlphaCI' -PassThru
+          Start-Sleep -Seconds 10
+          if ($launcher.HasExited) { throw "Launcher exit code $($launcher.ExitCode)" }
+          Stop-Process -Id $launcher.Id
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fraktum-Launcher-1.2.0-alpha-Windows
+          path: |
+            dist/Fraktum-Launcher-Setup-1.2.0.exe
+            dist/*.blockmap
+          if-no-files-found: error

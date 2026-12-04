@@ -8,6 +8,7 @@ const https = require('https');
 const http = require('http');
 const { URL } = require('url');
 const { spawn } = require('child_process');
+const { registerFHub } = require('./fhub/main.cjs');
 
 // Russia/unstable-provider hardening: Electron/Chromium can break on HTTP/2/QUIC
 // with Cloudflare/GitHub/Supabase routes. Node HTTPS still uses HTTP/1.1.
@@ -52,6 +53,7 @@ try {
 const isMac = process.platform === 'darwin';
 const isWin = process.platform === 'win32';
 let mainWin = null;
+let fhub;
 let extractZip = null;
 try {
   extractZip = require('extract-zip');
@@ -278,6 +280,10 @@ function createWindow() {
     }
   });
 
+  mainWin.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) fhub?.clear();
+  });
+  mainWin.once('closed', () => fhub?.clear());
   mainWin.loadFile(path.join(__dirname, 'index.html'));
   mainWin.once('ready-to-show', () => {
     try {
@@ -950,6 +956,10 @@ async function openCardGame({ forceUpdate = false } = {}) {
 }
 
 function setupIpc() {
+  fhub = registerFHub({
+    ipcMain, dialog, getWindow: () => mainWin, getConfig: getLauncherConfig,
+    launcherFile: path.join(__dirname, 'index.html'),
+  });
   ipcMain.handle('select-exe', async () => {
     const filters = isWin
       ? [{ name: 'Executable', extensions: ['exe'] }]
@@ -1073,7 +1083,14 @@ function setupIpc() {
   ipcMain.handle('get-platform', () => process.platform);
   ipcMain.handle('app-version', () => app.getVersion());
   ipcMain.handle('launcher-config-path', () => launcherCfgFile);
-  ipcMain.handle('launcher-config', () => getLauncherConfig());
+  ipcMain.handle('launcher-config', () => {
+    const { fhub: _fhub, ...config } = getLauncherConfig();
+    if (config.cardGame && typeof config.cardGame === 'object') {
+      const { githubToken: _token, ...cardGame } = config.cardGame;
+      config.cardGame = cardGame;
+    }
+    return config;
+  });
   ipcMain.handle('user-data-path', () => app.getPath('userData'));
 
   ipcMain.handle('update:check', async () => {
