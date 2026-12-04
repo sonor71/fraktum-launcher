@@ -4,8 +4,9 @@ project_id = "fraktum-fhub"
 enable_signup = false
 enable_anonymous_sign_ins = false
 
+# Keep Email Auth enabled for the server-issued OTP. The global Auth switch closes public signup.
 [auth.email]
-enable_signup = false
+enable_signup = true
 
 [functions.fhub-session]
 # This endpoint verifies the Launcher JWT against the Launcher's Auth API.

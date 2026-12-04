@@ -23,10 +23,10 @@ function data(response) {
 
 async function newAccount(name) {
   const email = `${name}+${suffix}@example.org`;
-  const password = randomUUID();
-  const { user } = data(await service.auth.admin.createUser({ email, password, role: 'authenticated', email_confirm: true }));
+  const { user } = data(await service.auth.admin.createUser({ email, role: 'authenticated', email_confirm: true }));
+  const link = data(await service.auth.admin.generateLink({ type: 'magiclink', email }));
   const client = createClient(API_URL, ANON_KEY, options);
-  const { session } = data(await client.auth.signInWithPassword({ email, password }));
+  const { session } = data(await client.auth.verifyOtp({ type: 'magiclink', token_hash: link.properties.hashed_token }));
   await client.realtime.setAuth(session.access_token);
   return { client, id: user.id };
 }
