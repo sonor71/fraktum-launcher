@@ -109,7 +109,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
 
     const response = await fetch(`${config.url}/functions/v1/fhub-session`, {
       method: 'POST',
-      headers: { apikey: config.key, 'X-FHub-Launcher-Token': token },
+      headers: { apikey: config.key, Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(18000),
       redirect: 'error',
     });
@@ -166,11 +166,11 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
       listAll(client.from('fhub_members').select('*').order('id')),
       listAll(client.from('fhub_project_members').select('*').eq('active', true).order('project_id').order('member_id')),
       client.from('fhub_activity').select('id,project_id,entry_id,actor,event,created_at,detail').order('id', { ascending: false }).limit(50),
-      client.from('fhub_activity').select('id,project_id,entry_id,actor,event,created_at,detail')
-        .in('event', ['task_done', 'file_uploaded', 'file_restored']).order('id', { ascending: false }).limit(100),
+      listAll(client.from('fhub_activity').select('id,project_id,entry_id,actor,event,created_at,detail')
+        .in('event', ['task_done', 'file_uploaded', 'file_restored']).order('id', { ascending: false })),
       listAll(client.from('fhub_versions').select('id,fhub_entries!fhub_versions_entry_id_fkey(title)').eq('status', 'ready').order('id')),
     ]);
-    return { entries, members, grants, activity: result(activity), timeline: result(timeline), attachmentNames };
+    return { entries, members, grants, activity: result(activity), timeline, attachmentNames };
   }
 
   async function fileVersion(client, versionId) {

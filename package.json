@@ -43,7 +43,9 @@
       "!**/*.map",
       "!supabase/**/*",
       "!tests/**/*",
-      "!launcher.config.json"
+      "!launcher.config.json",
+      "!**/.env",
+      "!**/.env.*"
     ],
     "win": {
       "target": "nsis",

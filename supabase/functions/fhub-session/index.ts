@@ -22,7 +22,7 @@ function respond(status: number, result: object = {}) {
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return respond(405);
-  const token = req.headers.get("X-FHub-Launcher-Token");
+  const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1];
   if (!token || token.length > 8192) return respond(401);
 
   try {
@@ -37,11 +37,11 @@ Deno.serve(async (req) => {
     const email = `${user.id}@fhub.invalid`;
     let account = await hub.auth.admin.getUserById(user.id);
     if (account.error?.status === 404) {
-      const attributes = { id: user.id, email, email_confirm: true };
+      const attributes = { id: user.id, email, email_confirm: true, role: "authenticated" };
       await hub.auth.admin.createUser(attributes);
       account = await hub.auth.admin.getUserById(user.id);
     }
-    if (account.error || account.data.user?.email !== email) return respond(503);
+    if (account.error || account.data.user?.email !== email || account.data.user.role !== "authenticated") return respond(503);
 
     const link = await hub.auth.admin.generateLink({ type: "magiclink", email });
     if (link.error || link.data.user?.id !== user.id || !link.data.properties?.hashed_token) return respond(503);
