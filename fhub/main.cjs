@@ -8,7 +8,7 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { fileURLToPath } = require('node:url');
 const path = require('node:path');
-const { readFHubConfig, serviceUrl } = require('./config.cjs');
+const { resolveFHubConfig, serviceUrl } = require('./config.cjs');
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const MAX_PREVIEW = 5 * 1024 * 1024;
@@ -102,7 +102,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
     connection = undefined;
     if (previous) {
       void previous.client.removeAllChannels().catch(() => {});
-      previous.client.auth.stopAutoRefresh();
+      if (!previous.sharedAuth) previous.client.auth.stopAutoRefresh();
       previous.client.realtime.disconnect();
     }
   }
@@ -110,17 +110,18 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
   async function connect(token, requestGeneration) {
     if (requestGeneration !== generation) return null;
     if (!token) return null;
-    const config = readFHubConfig(getConfig().fhub);
-    if (!config) return null;
+    const config = resolveFHubConfig(getConfig().fhub);
     if (connection) {
       let subject;
       try { subject = JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).sub; } catch { /* Invalid tokens must not retain an old account. */ }
       if (subject !== connection.member.id) clear(false);
-      else if (connection.token === token && (await connection.client.auth.getSession()).data.session) return connection.member;
+      else if (!config.sharedAuth && !connection.sharedAuth && connection.token === token && (await connection.client.auth.getSession()).data.session) return connection.member;
     }
 
-    const response = await fetch(`${config.url}/functions/v1/fhub-session`, {
-      method: 'POST',
+    const response = await fetch(config.sharedAuth
+      ? `${config.url}/auth/v1/user`
+      : `${config.url}/functions/v1/fhub-session`, {
+      method: config.sharedAuth ? 'GET' : 'POST',
       headers: { apikey: config.key, Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(18000),
       redirect: 'error',
@@ -132,9 +133,14 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
     }
     if (!response.ok) throw new Error('Сервис входа FHub недоступен');
     const identity = await response.json();
+    if (config.sharedAuth && (!identity.id || identity.is_anonymous || !identity.email_confirmed_at)) {
+      clear();
+      return null;
+    }
     const memberId = id(identity.id);
     const client = createClient(config.url, config.key, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      ...(config.sharedAuth ? { accessToken: async () => token } : {}),
       realtime: { transport: class extends WebSocket {
         constructor(url, ...args) { super(serviceUrl(url, config, 'realtime'), ...args); }
       } },
@@ -143,14 +149,20 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
         redirect: 'error',
       }) },
     });
-    const data = result(await client.auth.verifyOtp({ token_hash: string(identity.token_hash, 256), type: 'magiclink' }));
-    if (data.user?.id !== memberId || requestGeneration !== generation) return null;
+    if (config.sharedAuth) {
+      await client.realtime.setAuth(token);
+    } else {
+      const data = result(await client.auth.verifyOtp({ token_hash: string(identity.token_hash, 256), type: 'magiclink' }));
+      if (data.user?.id !== memberId) return null;
+    }
+    if (requestGeneration !== generation) return null;
     const member = result(await client.from('fhub_members').select('id,name,role').eq('id', memberId).eq('active', true).maybeSingle());
-    if (!member || requestGeneration !== generation) return null;
+    if (requestGeneration !== generation) return null;
+    if (!member) { clear(); return null; }
     clear(false);
-    const current = { client, member, token };
+    const current = { client, member, token, sharedAuth: config.sharedAuth };
     connection = current;
-    client.auth.startAutoRefresh();
+    if (!config.sharedAuth) client.auth.startAutoRefresh();
     const channel = client.channel('fhub-data');
     for (const table of tables) {
       for (const event of ['INSERT', 'UPDATE']) {
