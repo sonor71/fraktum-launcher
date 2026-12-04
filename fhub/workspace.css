@@ -1,6 +1,3 @@
-#launcherGame:not([hidden]) { display: contents }
-#launcherGame[hidden], #btnFHub[hidden], #fhubWorkspace[hidden] { display: none !important }
-
 #launcherGame { display: contents }
 #launcherGame[hidden], #btnFHub[hidden], #fhubWorkspace[hidden], #fhubWorkspace [hidden] { display: none !important }
 #launcherContent:has(#fhubWorkspace:not([hidden])) {
@@ -80,7 +77,13 @@
 }
 .fh-top .chip { font-size: 13px; margin-left: 3px }
 .fh-top .chip-name { max-width: 134px }
-.fh-top select { width: min(215px, 42vw) }
+.fh-top select { width: min(190px, 34vw); text-overflow: ellipsis }
+.fh-top > .fh-row { min-width: 0 }
+.fh-board { align-items: start }
+.fh-form select[multiple] { width: 100%; }
+.fh-dialog-body { overscroll-behavior: contain; scrollbar-gutter: stable }
+.fh-entry-link { max-width: 100%; overflow-wrap: anywhere }
+
 .fh-product { display: flex; align-items: baseline; gap: 8px }
 .fh-product strong { font-size: 19px; line-height: 1; letter-spacing: -.03em }
 .fh-product span { color: var(--fh-muted); font-size: 11px }
@@ -222,4 +225,12 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .fh-nav-item, .fh-button { transition: none }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fh-dialog[open] { animation: fh-dialog-in 120ms ease-out }
+  @keyframes fh-dialog-in {
+    from { opacity: 0; transform: translateY(3px) }
+    to { opacity: 1; transform: translateY(0) }
+  }
 }

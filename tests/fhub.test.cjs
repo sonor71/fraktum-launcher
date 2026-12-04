@@ -62,3 +62,48 @@ test('Project progress and filters are derived from persisted task state', async
   assert.ok(context.includes('Review work'));
   assert.ok(!context.includes('Private project task'));
 });
+
+test('Configured Auth, Storage and Realtime routes stay on the selected services', () => {
+  const { serviceUrl } = require('../fhub/config.cjs');
+  const routed = readFHubConfig(config, {
+    FHUB_SUPABASE_AUTH_URL: 'https://auth.example.org/auth/v1',
+    FHUB_SUPABASE_STORAGE_URL: 'https://store.example.org/storage/v1',
+    FHUB_SUPABASE_REALTIME_URL: 'https://events.example.org/realtime/v1',
+  });
+  assert.equal(serviceUrl('https://hub.example.org/auth/v1/token?grant_type=refresh_token', routed, 'auth'),
+    'https://auth.example.org/auth/v1/token?grant_type=refresh_token');
+  assert.equal(serviceUrl('wss://hub.example.org/realtime/v1/websocket?vsn=1.0.0', routed, 'realtime'),
+    'wss://events.example.org/realtime/v1/websocket?vsn=1.0.0');
+  assert.equal(serviceUrl('https://elsewhere.example.org/auth/v1/token', routed, 'auth'),
+    'https://elsewhere.example.org/auth/v1/token');
+  assert.throws(() => readFHubConfig({ ...config, storageUrl: 'https://store.example.org?token=0' }, {}));
+});
+
+test('Kanban filters overdue and archived tasks and detects dependent blockers', async () => {
+  const { visibleTasks, blockers } = await import('../fhub/domain.mjs');
+  const task = { id: 'a', kind: 'task', project_id: 'p', title: 'Review', attrs: {
+    status: 'working', priority: 'urgent', assignee: 'me', due: '2026-12-01', dependencies: ['b', 'missing'],
+  } };
+  const predecessor = { id: 'b', kind: 'task', project_id: 'p', title: 'Plan', attrs: { status: 'done', archived: true } };
+  const data = [task, predecessor];
+  assert.deepEqual(visibleTasks(data, { project: '*', overdue: true, query: 'review', member: 'me' }, new Date(2026, 11, 4)), [task]);
+  assert.deepEqual(visibleTasks(data, { archived: true }), [predecessor]);
+  assert.deepEqual(blockers(task, data), ['Связанная задача недоступна']);
+});
+
+test('Codex preview and copied output omit recognizable credentials and unselected sections', async () => {
+  const { taskContext, redactContext } = await import('../fhub/collaboration.mjs');
+  const marker = 'credential-that-should-be-hidden';
+  const text = taskContext({
+    task: { title: 'Task', body: `Do the work\nПароль: ${marker}` },
+    project: 'Unchecked confidential paragraph',
+    model: 'Reasoner',
+    files: `https://user:${marker}@example.org/file?token=${marker}`,
+  }, new Set(['task', 'model', 'files']), 'normal');
+  assert(text.includes('Do the work'));
+  assert(text.includes('Reasoner'));
+  assert(!text.includes(marker));
+  assert(!text.includes('Unchecked confidential'));
+  assert(!redactContext('{"database_password":"token-in-json"}').includes('token-in-json'));
+  assert(!redactContext('-----BEGIN PRIVATE KEY-----\nkey material\n-----END PRIVATE KEY-----').includes('key material'));
+});

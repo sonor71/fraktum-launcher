@@ -3,14 +3,17 @@
 const { createClient } = require('@supabase/supabase-js');
 const WebSocket = require('ws');
 const fs = require('node:fs/promises');
+const { createWriteStream } = require('node:fs');
+const { Readable, Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const { fileURLToPath } = require('node:url');
 const path = require('node:path');
-const { readFHubConfig } = require('./config.cjs');
+const { readFHubConfig, serviceUrl } = require('./config.cjs');
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const MAX_PREVIEW = 5 * 1024 * 1024;
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const tables = ['fhub_entries', 'fhub_members', 'fhub_project_members'];
+const tables = ['fhub_entries', 'fhub_members', 'fhub_project_members', 'fhub_notifications'];
 
 function id(value, optional = false) {
   if (optional && value == null) return null;
@@ -33,7 +36,11 @@ function filename(value) {
 }
 
 function result(response) {
-  if (response.error) throw new Error(response.error.message);
+  if (response.error) {
+    if (response.error.code === '42501') throw new Error('Доступ к записи ограничен или отозван');
+    if (response.error.code === '40001') throw new Error('Запись изменилась. Скопируйте свой черновик и откройте актуальную версию');
+    throw new Error(response.error.message);
+  }
   return response.data;
 }
 
@@ -96,6 +103,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
     if (previous) {
       void previous.client.removeAllChannels().catch(() => {});
       previous.client.auth.stopAutoRefresh();
+      previous.client.realtime.disconnect();
     }
   }
 
@@ -104,8 +112,12 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
     if (!token) return null;
     const config = readFHubConfig(getConfig().fhub);
     if (!config) return null;
-    if (connection?.token === token) return connection.member;
-    clear(false);
+    if (connection) {
+      let subject;
+      try { subject = JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).sub; } catch { /* Invalid tokens must not retain an old account. */ }
+      if (subject !== connection.member.id) clear(false);
+      else if (connection.token === token && (await connection.client.auth.getSession()).data.session) return connection.member;
+    }
 
     const response = await fetch(`${config.url}/functions/v1/fhub-session`, {
       method: 'POST',
@@ -123,8 +135,10 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
     const memberId = id(identity.id);
     const client = createClient(config.url, config.key, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-      realtime: { transport: WebSocket },
-      global: { fetch: (url, opts = {}) => fetch(url, {
+      realtime: { transport: class extends WebSocket {
+        constructor(url, ...args) { super(serviceUrl(url, config, 'realtime'), ...args); }
+      } },
+      global: { fetch: (url, opts = {}) => fetch(serviceUrl(serviceUrl(url, config, 'auth'), config, 'storage'), {
         ...opts, signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000),
         redirect: 'error',
       }) },
@@ -140,7 +154,8 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
     const channel = client.channel('fhub-data');
     for (const table of tables) {
       for (const event of ['INSERT', 'UPDATE']) {
-        channel.on('postgres_changes', { schema: 'public', table, event }, () => {
+        const filter = table === 'fhub_notifications' ? `recipient=eq.${memberId}` : undefined;
+        channel.on('postgres_changes', { schema: 'public', table, event, filter }, () => {
           if (connection === current) notify('data');
         });
       }
@@ -161,16 +176,23 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
 
   async function snapshot(client) {
     await ensureAccess(client);
-    const [entries, members, grants, activity, timeline, attachmentNames] = await Promise.all([
+    const [entries, members, grants, activity, timeline, attachmentNames, notifications, unread, fileLimit, trash] = await Promise.all([
       listAll(client.from('fhub_entries').select('*').eq('removed', false).order('id')),
       listAll(client.from('fhub_members').select('*').order('id')),
       listAll(client.from('fhub_project_members').select('*').eq('active', true).order('project_id').order('member_id')),
       client.from('fhub_activity').select('id,project_id,entry_id,actor,event,created_at,detail').order('id', { ascending: false }).limit(50),
       listAll(client.from('fhub_activity').select('id,project_id,entry_id,actor,event,created_at,detail')
         .in('event', ['task_done', 'file_uploaded', 'file_restored']).order('id', { ascending: false })),
-      listAll(client.from('fhub_versions').select('id,fhub_entries!fhub_versions_entry_id_fkey(title)').eq('status', 'ready').order('id')),
+      listAll(client.from('fhub_versions').select('id,size_bytes,ready_at,version_no,fhub_entries!fhub_versions_entry_id_fkey(title)').eq('status', 'ready').order('id')),
+      client.from('fhub_notifications').select('*').order('created_at', { ascending: false }).order('id').limit(100),
+      client.from('fhub_notifications').select('id', { head: true, count: 'exact' }).is('read_at', null),
+      client.rpc('fhub_file_limit'),
+      listAll(client.from('fhub_entries').select('*').eq('removed', true).or('kind.eq.folder,and(kind.eq.file,attrs->>current_version.not.is.null)').order('id')),
     ]);
-    return { entries, members, grants, activity: result(activity), timeline, attachmentNames };
+    result(unread);
+    return { entries, members, grants, activity: result(activity), timeline, attachmentNames, trash,
+      notifications: result(notifications), unread: unread.count, fileLimit: result(fileLimit) };
+
   }
 
   async function fileVersion(client, versionId) {
@@ -179,6 +201,29 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
 
   const handlers = {
     snapshot,
+    async entry(client, entry) {
+      return result(await client.from('fhub_entries').select('*').eq('id', id(entry)).eq('removed', false).maybeSingle());
+    },
+    async entry(client, target) {
+      return result(await client.from('fhub_entries').select('*').eq('id', id(target)).eq('removed', false).maybeSingle());
+    },
+    async search(client, query) {
+      return result(await client.rpc('fhub_search', { query: string(query, 120) }));
+    },
+    async readNotification(client, target) {
+      return result(await client.rpc('fhub_mark_notifications', { target: id(target, true) }));
+    },
+    async restoreDeleted(client, value) {
+      if (!Number.isSafeInteger(value.revision)) throw new Error('Некорректная ревизия файла');
+      return result(await client.rpc('fhub_restore_deleted_file', { target: id(value.id), expected_revision: value.revision }));
+    },
+    async codexResult(client, value) {
+      return result(await client.rpc('fhub_save_codex_result', { task: id(value.task), result: string(value.result, 30000) }));
+    },
+    async memberActivity(client, person) {
+      return result(await client.from('fhub_activity').select('id,entry_id,project_id,actor,event,created_at,detail')
+        .eq('actor', id(person)).order('id', { ascending: false }).limit(25));
+    },
     async access(client) {
       const current = connection;
       if (!current || current.client !== client) return null;
@@ -234,10 +279,31 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
         target_project: id(value.project), target_folder: id(value.folder, true),
         filename: name, bytes: value.bytes.byteLength, message: string(value.note || '', 2000),
       }));
-      result(await client.storage.from('fhub-files').upload(reservation.object_key, Buffer.from(value.bytes), {
+      const transfer = id(value.transfer, true);
+      const bytes = Buffer.from(value.bytes);
+      let sent = 0;
+      const progress = (phase) => {
+        if (transfer && connection?.client === client) notify({ transfer, sent, total: bytes.length, phase });
+      };
+      progress('sending');
+      const body = new ReadableStream({
+        pull(controller) {
+          if (sent === bytes.length) {
+            controller.close();
+            return;
+          }
+          const end = Math.min(sent + 256 * 1024, bytes.length);
+          controller.enqueue(bytes.subarray(sent, end));
+          sent = end;
+          progress('sending');
+        },
+      });
+      result(await client.storage.from('fhub-files').upload(reservation.object_key, body, {
         contentType: 'application/octet-stream',
         upsert: false,
+        duplex: 'half',
       }));
+      progress('finalizing');
       // A retry after a transient response can use the same staged version safely.
       const finish = () => client.rpc('fhub_finish_file', { version_id: reservation.id });
       let finalized = await finish();
@@ -250,13 +316,36 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
       const blob = result(await client.storage.from('fhub-files').download(version.object_key));
       return preview(Buffer.from(await blob.arrayBuffer()), version.fhub_entries.title);
     },
-    async download(client, versionId) {
-      const version = await fileVersion(client, versionId);
+    async download(client, input) {
+      const transfer = id(typeof input === 'object' && input ? input.transfer : null, true);
+      const version = await fileVersion(client, typeof input === 'string' ? input : input?.version);
       const name = filename(version.fhub_entries.title);
       const selected = await dialog.showSaveDialog(getWindow(), { title: 'Сохранить файл FHub', defaultPath: path.basename(name) });
       if (selected.canceled || !selected.filePath) return false;
-      const blob = result(await client.storage.from('fhub-files').download(version.object_key));
-      await fs.writeFile(selected.filePath, Buffer.from(await blob.arrayBuffer()));
+      if (connection?.client !== client) throw new Error('Сеанс FHub завершён');
+      const stream = result(await client.storage.from('fhub-files').download(version.object_key).asStream());
+      const temp = await fs.mkdtemp(path.join(path.dirname(selected.filePath), '.fhub-'));
+      const partial = path.join(temp, 'download');
+      let sent = 0;
+      let last = 0;
+      try {
+        await pipeline(Readable.fromWeb(stream), new Transform({
+          transform(chunk, _encoding, callback) {
+            sent += chunk.length;
+            if (sent > version.size_bytes || connection?.client !== client) {
+              callback(new Error('Полученный файл превышает ожидаемый размер или сеанс завершён'));
+              return;
+            }
+            if (transfer && (Date.now() - last >= 100 || sent === version.size_bytes)) {
+              last = Date.now();
+              notify({ transfer, sent, total: version.size_bytes, phase: 'receiving' });
+            }
+            callback(null, chunk);
+          },
+        }), createWriteStream(partial, { flags: 'wx', mode: 0o600 }));
+        if (sent !== version.size_bytes || connection?.client !== client) throw new Error('Скачивание не завершилось');
+        await fs.rename(partial, selected.filePath);
+      } finally { await fs.rm(temp, { recursive: true, force: true }); }
       return true;
     },
   };

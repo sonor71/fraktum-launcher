@@ -104,9 +104,64 @@ select id as document from public.fhub_save_entry('document',:'project',null,'Do
   jsonb_build_object('category','Архитектура','attachments',jsonb_build_array(:'version_one')),null,null,false) \gset
 select removed from public.fhub_save_entry('document',null,null,'Doc','', '{}',:'document',1,true);
 
+select pg_temp.check_result((select version_no=3 from public.fhub_versions where id=:'restored'), 'restore gets a new immutable version number');
+select revision as renamed_rev from public.fhub_entries where id=:'file' \gset
+select revision as deleted_rev from public.fhub_save_entry('file',null,null,'renamed.txt','', '{}',:'file',:'renamed_rev',true) \gset
+select pg_temp.check_result(not (select removed from public.fhub_restore_deleted_file(:'file',:'deleted_rev')), 'file returns from trash');
+select id as pending from public.fhub_reserve_file(:'project',:'folder','interrupted.txt',3,'Pending') \gset
+select public.fhub_save_codex_result(:'task','Local Codex result');
+select pg_temp.check_result((select count(*)=1 from public.fhub_entries where parent_id=:'task' and kind='prompt'), 'result linked to task');
+select pg_temp.check_result((select count(*)=1 from public.fhub_entries where attrs->>'task_id'=:'task' and kind='journal'), 'same result published in journal');
+
+reset role;
+update public.fhub_versions set created_at = now() - interval '3 hours' where id = :'pending';
+set local role service_role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select id as leased from public.fhub_cleanup_claim() where id = :'pending' \gset
+select pg_temp.check_result((select count(*)=0 from public.fhub_cleanup_claim() where id=:'leased'), 'cleanup lease prevents duplicate claim');
+select pg_temp.check_result(public.fhub_cleanup_finish(:'leased'), 'expired reservation is removed');
+
+set local role authenticated;
+select pg_temp.use_account('d0000000-0000-4000-8000-000000000001');
+select id as assigned from public.fhub_save_entry('task',:'project',null,'Assigned task','',
+  jsonb_build_object('status','planned','priority','normal','assignee','d0000000-0000-4000-8000-000000000003',
+    'dependencies',jsonb_build_array(:'task')),null,null,false) \gset
+select set_config('fhub.test_assigned', :'assigned', true);
+select set_config('fhub.test_other_project', :'private_project', true);
+do $$
+begin
+  begin
+    perform public.fhub_save_entry('task',null,null,'Test task','',
+      jsonb_build_object('status','done','priority','normal','dependencies',jsonb_build_array(current_setting('fhub.test_assigned'))),
+      current_setting('fhub.test_task')::uuid,2,false);
+    raise exception 'Cycle should be rejected';
+  exception when raise_exception then
+    if sqlerrm <> 'Зависимости образуют цикл' then raise; end if;
+  end;
+  begin
+    perform public.fhub_save_entry('task',current_setting('fhub.test_other_project')::uuid,null,'Cross-project task','',
+      jsonb_build_object('status','planned','priority','normal','dependencies',jsonb_build_array(current_setting('fhub.test_assigned'))),
+      null,null,false);
+    raise exception 'Cross-project links must fail';
+  exception when raise_exception then
+    if sqlerrm <> 'Связанные записи должны принадлежать этому проекту' then raise; end if;
+  end;
+end;
+$$;
+select id from public.fhub_save_entry('comment',:'project',:'assigned','Comment','@Test observer',
+  '{"mentions":["d0000000-0000-4000-8000-000000000004"]}',null,null,false);
+select pg_temp.use_account('d0000000-0000-4000-8000-000000000003');
+select pg_temp.check_result((select count(*)=1 from public.fhub_notifications where entry_id=:'assigned' and kind='task_assigned'), 'assignee inbox');
+select pg_temp.check_result((select count(*)=1 from public.fhub_notifications where entry_id=:'assigned' and kind='task_comment'), 'comment inbox');
+select pg_temp.check_result((select count(*)=0 from public.fhub_search('Private project')), 'search is scoped by RLS');
+select public.fhub_mark_notifications(null);
+select pg_temp.check_result((select count(*)=0 from public.fhub_notifications where read_at is null), 'mark own inbox read');
 select pg_temp.use_account('d0000000-0000-4000-8000-000000000004');
 select pg_temp.check_result((select count(*)=1 from public.fhub_entries where id=:'task'), 'observer reads granted project');
 select pg_temp.check_result((select count(*)=1 from storage.objects where name=:'key_one'), 'observer reads granted file');
+select pg_temp.check_result((select count(*)=1 from public.fhub_notifications where entry_id=:'assigned' and kind='mention' and read_at is null), 'mention is private and not affected by another account reading');
+select pg_temp.check_result((select count(*)=0 from public.fhub_notifications where recipient <> auth.uid()), 'other recipients are hidden');
+
 do $$
 begin
   begin
@@ -128,6 +183,9 @@ select public.fhub_set_member('d0000000-0000-4000-8000-000000000003','Test devel
 select pg_temp.use_account('d0000000-0000-4000-8000-000000000004');
 select pg_temp.check_result((select count(*)=0 from public.fhub_entries where id=:'task'), 'project revocation is immediate in SQL');
 select pg_temp.check_result((select count(*)=0 from storage.objects where name=:'key_one'), 'project revocation protects Storage');
+select pg_temp.check_result((select count(*)=0 from public.fhub_notifications where project_id=:'project'), 'revocation hides old notifications');
+select pg_temp.check_result((select count(*)=1 from public.fhub_notifications where project_id is null and entry_id is null and kind='access_changed'), 'revoke notice contains no project metadata');
+
 select pg_temp.use_account('d0000000-0000-4000-8000-000000000003');
 select pg_temp.check_result((select count(*)=0 from public.fhub_versions where entry_id=:'file'), 'revocation protects version history');
 select pg_temp.check_result(not public.fhub_touch(), 'revoked account no longer has access');

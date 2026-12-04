@@ -1,8 +1,9 @@
-name: FHub alpha checks
+name: FHub checks
 
 on:
   push:
-    branches: [fhub-alpha]
+    branches: [fhub-alpha, fhub-stability]
+    paths-ignore: [FHUB_TEST_REPORT.md]
 
 permissions:
   contents: read
@@ -21,15 +22,15 @@ jobs:
       - run: npm run build
       - uses: actions/upload-artifact@v4
         with:
-          name: Fraktum-Launcher-1.2.0-alpha-Windows
+          name: Fraktum-Launcher-1.2.1-alpha-Windows
           path: |
-            dist/Fraktum-Launcher-Setup-1.2.0.exe
+            dist/Fraktum-Launcher-Setup-1.2.1.exe
             dist/*.blockmap
           if-no-files-found: error
       - name: Install and launch the alpha
         shell: pwsh
         run: |
-          $installer = Get-Item dist/Fraktum-Launcher-Setup-1.2.0.exe
+          $installer = Get-Item dist/Fraktum-Launcher-Setup-1.2.1.exe
           for ($attempt = 1; $attempt -le 3; $attempt++) {
             $installDir = Join-Path $env:RUNNER_TEMP "fhub-alpha-install-$attempt"
             $setup = Start-Process $installer.FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru

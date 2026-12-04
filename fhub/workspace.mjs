@@ -1,6 +1,7 @@
 import { online, projectContext, roles } from './domain.mjs';
-import { ai, journal, knowledge, overview, projects, tasks, team } from './views.mjs';
-import { repositories } from './repositories.mjs';
+import { ai, journal, knowledge, overview, projects, tasks, team, showTask, showPublication, showDocument, showAI, showMember } from './views.mjs';
+import { repositories, showVersions } from './repositories.mjs';
+import { notificationDialog, searchDialog, redactContext } from './collaboration.mjs';
 import { badge, button, el, muted, pane, row, select, stack } from './ui.mjs';
 
 const root = document.querySelector('#fhubWorkspace');
@@ -9,7 +10,7 @@ const game = document.querySelector('#launcherGame');
 const userChip = document.querySelector('#userChip');
 const launcherTopbar = userChip.parentElement;
 const gameButtons = [...document.querySelectorAll('#btnNovel, #btnCards')];
-const empty = () => ({ entries: [], members: [], grants: [], activity: [], timeline: [], attachmentNames: [] });
+const empty = () => ({ entries: [], members: [], grants: [], activity: [], timeline: [], attachmentNames: [], notifications: [], unread: 0, trash: [], fileLimit: 25 * 1024 * 1024 });
 const tabs = [
   ['overview', 'Обзор', '◈', overview], ['projects', 'Проекты', '◫', projects],
   ['repositories', 'Репозитории', '⌘', repositories], ['tasks', 'Задачи', '▤', tasks],
@@ -46,6 +47,10 @@ let dragging = false;
 let dialogScope = null;
 let dialogSerial = 0;
 let refreshTimer;
+let launcherAccount;
+let mutations = 0;
+let loginPending = false;
+const transfers = new Map();
 const filters = {
   tasks: { member: '', project: '', priority: '', status: '' },
   journal: { type: '' }, knowledge: { query: '', category: '' }, ai: { query: '', category: '' },
@@ -107,14 +112,15 @@ function closeDialog() {
   dialogBody.replaceChildren();
 }
 
-function form(title, node, submit, verb = 'Сохранить') {
+function form(title, node, submit, verb = 'Сохранить', scope = projectId) {
   const error = el('p', { class: 'fh-form-error', role: 'alert', hidden: true });
   const primary = el('button', { type: 'submit', class: 'fh-button primary' }, verb);
   node.append(error, row(primary, button('Отмена', closeDialog)));
-  openDialog(title, node);
+  openDialog(title, node, scope);
   const serial = dialogSerial;
   node.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (primary.disabled) return;
     primary.disabled = true;
     primary.textContent = 'Выполняется…';
     error.hidden = true;
@@ -193,18 +199,26 @@ async function refresh() {
   try {
     do {
       refreshPending = false;
+      const writeVersion = mutations;
       try {
         const response = await hub.command('snapshot');
         if (current !== authVersion || !member || !visible) return;
+        if (writeVersion !== mutations) {
+          refreshPending = true;
+          continue;
+        }
         const own = response.members.find((person) => person.id === member.id && person.active);
         if (!own) {
           reset();
           return;
         }
+        const oldProjects = new Set(data.entries.filter((entry) => entry.kind === 'project').map((entry) => entry.id));
+        for (const entry of response.entries) if (entry.kind === 'project') oldProjects.delete(entry.id);
+        const scopeChanged = oldProjects.size > 0 || own.role !== member.role;
         data = response;
         member = own;
         if (projectId && !project(projectId)) projectId = '';
-        if (dialog.open && !canReadScope(dialogScope)) closeDialog();
+        if (dialog.open && (!canReadScope(dialogScope) || (scopeChanged && !dialogScope))) closeDialog();
         else if (dialog.open) {
           for (const node of dialogBody.querySelectorAll('[data-fhub-refresh]')) node.dispatchEvent(new Event('fhub:refresh'));
         }
@@ -214,6 +228,7 @@ async function refresh() {
       } catch (error) {
         if (current !== authVersion || !visible) return;
         loading = false;
+        if (/fetch|network|timeout|jwt|sess(?:ion|ии)|сеанс/i.test(String(error?.message))) syncState = 'offline';
         render(false);
         toast(errorText(error), true);
       }
@@ -242,9 +257,11 @@ function render(force = true) {
     ['owner', 'admin'].includes(person.role) || hasGrant(person.id, projectId))).length;
   const projectPicker = select([['', 'Все проекты'], ...hub.projects().map((entry) => [entry.id, entry.title])], projectId,
     { 'aria-label': 'Текущий проект', onchange: (event) => chooseProject(event.target.value) });
-  header.replaceChildren(el('div', { class: 'fh-product' }, el('strong', null, 'FHub'), el('span', null, 'Alpha 0.1')),
+  header.replaceChildren(el('div', { class: 'fh-product' }, el('strong', null, 'FHub'), el('span', null, '1.2.1')),
     row(projectPicker, selection && badge(selection.attrs.version || 'Версия не задана')),
-    row(badge(loaded ? `${count} онлайн` : 'Онлайн-статус…', count ? 'online' : ''),
+    row(loaded && button('Поиск', () => searchDialog(hub), false, { title: 'Ctrl+K' }),
+      loaded && button(data.unread ? `Уведомления · ${data.unread}` : 'Уведомления', () => notificationDialog(hub)),
+      badge(loaded ? `${count} онлайн` : 'Онлайн-статус…', count ? 'online' : ''),
       el('span', { class: `fh-signal ${syncState}`, title: syncState === 'live' ? 'Realtime подключён' : 'Периодическое обновление' }),
       userChip));
   sidebar.replaceChildren(...tabs.map(([key, title, icon]) => button([
@@ -255,14 +272,19 @@ function render(force = true) {
     loaded ? active[3](hub) : pane('Рабочая область недоступна', button('Повторить', () => hub.run(refresh), true)));
 }
 
-async function upload(files, project, folder, note, onUploaded) {
+async function upload(files, project, folder, note, onUploaded, onProgress) {
   const selected = [...files];
   if (!selected.length) return true;
   if (!canWrite(project)) throw new Error('Выберите доступный проект');
-  if (selected.some((file) => file.size > 25 * 1024 * 1024)) throw new Error('Допустимый размер файла до 25 МиБ');
+  if (selected.some((file) => file.size > data.fileLimit)) throw new Error(`Лимит файла: ${(data.fileLimit / 1048576).toLocaleString('ru-RU')} МиБ`);
   for (const file of selected) {
-    const version = await hub.command('upload', { project, folder, note, name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
-    onUploaded?.(version, file);
+    const transfer = crypto.randomUUID();
+    try {
+      if (onProgress) transfers.set(transfer, (event) => onProgress(event, file));
+      const version = await hub.command('upload', { project, folder, note, transfer, name: file.name,
+        bytes: new Uint8Array(await file.arrayBuffer()) });
+      onUploaded?.(version, file);
+    } finally { transfers.delete(transfer); }
   }
   await refresh();
   return true;
@@ -278,15 +300,42 @@ const hub = {
     person.role === 'developer' && hasGrant(person.id, projectId))),
   attachmentName: (id) => data.attachmentNames.find((version) => version.id === id)?.fhub_entries?.title || 'Вложение',
   render, go, chooseProject, refresh, run, errorText, upload,
+  async download(version, onProgress) {
+    const transfer = crypto.randomUUID();
+    try {
+      if (onProgress) transfers.set(transfer, onProgress);
+      return await hub.command('download', { version, transfer });
+    } finally { transfers.delete(transfer); }
+  },
+  async open(id, kind) {
+    if (kind === 'member') {
+      const person = data.members.find((item) => item.id === id);
+      if (person) { go('team'); showMember(hub, person); return; }
+    }
+    const route = {
+      project: ['projects'], task: ['tasks', showTask], journal: ['journal', showPublication],
+      document: ['knowledge', showDocument], prompt: ['ai', showAI], file: ['repositories', showVersions],
+    }[kind];
+    if (!route) return;
+    const record = await hub.command('entry', id);
+    if (!record) throw new Error('Запись удалена или доступ к ней изменился');
+    closeDialog();
+    go(route[0], record.project_id || record.id);
+    route[1]?.(hub, record);
+  },
   dialog: openDialog, closeDialog, form, confirm,
   command: (operation, value) => window.fhub.command(operation, value),
   async save(entry) {
     const saved = await hub.command('save', entry);
+    mutations += 1;
+    data.entries = data.entries.filter((item) => item.id !== saved.id);
+    if (!saved.removed) data.entries.push(saved);
+    render(false);
     scheduleRefresh();
     return saved;
   },
   copy: (value) => run(async () => { await navigator.clipboard.writeText(value); toast('Скопировано'); }),
-  copyContext: (project) => project && hub.copy(projectContext(project, data.entries)),
+  copyContext: (project) => project && hub.copy(redactContext(projectContext(project, data.entries))),
 };
 
 function show() {
@@ -318,6 +367,8 @@ function reset() {
   member = null;
   data = empty();
   loaded = false;
+  syncState = 'offline';
+  transfers.clear();
   syncing = false;
   refreshPending = false;
   header.replaceChildren();
@@ -327,7 +378,7 @@ function reset() {
   message.textContent = '';
   projectId = '';
   section = 'overview';
-  filters.tasks = { member: '', project: '', priority: '', status: '' };
+  filters.tasks = { member: '', project: '', priority: '', status: '', query: '', overdue: false, archived: false };
   filters.journal.type = '';
   filters.knowledge = { query: '', category: '' };
   filters.ai = { query: '', category: '' };
@@ -337,7 +388,9 @@ function reset() {
 }
 
 async function authenticate() {
-  const check = ++authVersion;
+  if (loginPending || !launcherAccount) return;
+  loginPending = true;
+  const check = authVersion;
   try {
     const authorized = await window.fhub.connect();
     if (check !== authVersion) return;
@@ -351,10 +404,9 @@ async function authenticate() {
     if (visible) scheduleRefresh();
   } catch (error) {
     if (check !== authVersion) return;
-    const wasOpen = visible;
-    reset();
-    if (wasOpen) window.alert(errorText(error));
-  }
+    syncState = 'offline';
+    if (visible) { render(false); toast(errorText(error), true); }
+  } finally { loginPending = false; }
 }
 
 if (window.fhub) {
@@ -364,6 +416,7 @@ if (window.fhub) {
   content.addEventListener('dragend', () => { dragging = false; if (renderPending) render(false); });
   root.addEventListener('focusout', () => { if (renderPending) setTimeout(() => render(false), 0); });
   window.fhub.subscribe((event) => {
+    if (event?.transfer) { transfers.get(event.transfer)?.(event); return; }
     if (event === 'denied') reset();
     else {
       if (event !== 'data') syncState = event;
@@ -372,15 +425,31 @@ if (window.fhub) {
   });
   window.sb?.onAuthStateChange(({ event, user }) => {
     if (event === 'SIGNED_OUT' || (!user && event !== 'ERROR')) {
+      launcherAccount = null;
       reset();
       void window.fhub.disconnect();
     } else if (user && ['INITIAL_SESSION', 'SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED'].includes(event)) {
+      if (launcherAccount && launcherAccount !== user.id) { reset(); void window.fhub.disconnect(); }
+      launcherAccount = user.id;
       // Supabase's auth callback runs inside its session lock.
       setTimeout(authenticate, 0);
     }
   });
+  window.addEventListener('online', () => { void authenticate(); scheduleRefresh(); });
+  document.addEventListener('keydown', (event) => {
+    if (visible && loaded && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      searchDialog(hub);
+    }
+  });
   setInterval(() => {
     if (visible) void refresh();
-    else if (member) void window.fhub.command('access').then((current) => { if (!current) reset(); }).catch(() => reset());
+    else if (member) {
+      const currentVersion = authVersion;
+      void window.fhub.command('access').then((current) => {
+        if (currentVersion === authVersion && !current) reset();
+      }).catch(() => { if (currentVersion === authVersion) syncState = 'offline'; });
+    }
+    if (launcherAccount && (!member || syncState === 'offline')) void authenticate();
   }, 30000);
 }

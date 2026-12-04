@@ -7,12 +7,12 @@ function size(value) {
     .format(value >= 1024 ? value / 1024 : value);
 }
 
-function showVersions(hub, entry) {
+export function showVersions(hub, entry) {
   const panel = stack(muted('Загружаем версии…'));
   const writable = hub.canWrite(entry.project_id);
   hub.dialog(entry.title, stack(row(
     writable && button('Переименовать', () => editEntry(hub, 'file', entry)),
-    writable && button('Удалить', () => hub.confirm('Удалить файл', `Удалить «${entry.title}»?`, () => hub.save({ ...entry, removed: true }))),
+    writable && button('Удалить', () => hub.confirm('Удалить файл', `Перенести «${entry.title}» в корзину? Завершённые версии сохранятся.`, () => hub.save({ ...entry, removed: true }))),
   ), panel), entry.project_id);
 
   void hub.command('versions', entry.id).then((versions) => {
@@ -44,12 +44,18 @@ function showVersions(hub, entry) {
         if (viewer.isConnected && selected === version.id) viewer.replaceChildren(muted(hub.errorText(error)));
       }
     }
-    panel.replaceChildren(viewer, pane('История версий', simpleList(versions, (version) => stack(
-      row(date(version.ready_at), hub.memberName(version.author), size(version.size_bytes),
+    const downloadStatus = el('p', { class: 'fh-muted', role: 'status' });
+    panel.replaceChildren(viewer, downloadStatus, pane('История версий', simpleList(versions, (version) => stack(
+      row(version.version_no && badge(`Версия ${version.version_no}`), date(version.ready_at), hub.memberName(version.author), size(version.size_bytes),
         version.id === current && badge('Актуальная', 'online'), version.source_id && badge('Восстановленная')),
       version.note && el('p', { class: 'fh-text' }, version.note),
       row(button('Предпросмотр', () => void show(version)),
-        button('Скачать', () => hub.run(() => hub.command('download', version.id))),
+        button('Скачать', () => hub.run(async () => {
+          const saved = await hub.download(version.id, (event) => {
+            downloadStatus.textContent = `Скачано ${size(event.sent)} из ${size(event.total)}`;
+          });
+          downloadStatus.textContent = saved ? 'Файл сохранён' : '';
+        })),
         writable && version.id !== current && button('Восстановить', () =>
           hub.confirm('Восстановить версию', `Сделать версию от ${date(version.ready_at)} актуальной?`, async () => {
             await hub.command('restore', version.id);
@@ -68,14 +74,17 @@ function uploadForm(hub, project, folder) {
   const status = el('p', { class: 'fh-muted', role: 'status' });
   const done = new Set();
   files.addEventListener('change', () => done.clear());
-  const form = el('form', { class: 'fh-form' }, label('Файлы до 25 МиБ каждый', files), label('Комментарий к версиям', note), status);
+  const form = el('form', { class: 'fh-form' }, label(`Файлы до ${(hub.data.fileLimit / 1048576).toLocaleString('ru-RU')} МиБ каждый`, files), label('Комментарий к версиям', note), status);
   hub.form('Загрузить файлы', form, async () => {
     const selected = [...files.files].filter((file) => !done.has(file.name));
     await hub.upload(selected, project.id, folder, note.value, (_version, file) => {
       done.add(file.name);
       status.textContent = `Загружено ${done.size} из ${files.files.length}`;
+    }, (event, file) => {
+      status.textContent = event.phase === 'finalizing' ? `${file.name} · проверяем версию…` :
+        `${file.name} · отправлено ${size(event.sent)} из ${size(event.total)}`;
     });
-  }, 'Загрузить');
+  }, 'Загрузить', project.id);
 }
 
 export function repositories(hub) {
@@ -85,7 +94,7 @@ export function repositories(hub) {
       simpleList(hub.projects(), (item) => button(item.title, () => hub.chooseProject(item.id)), 'Нет доступных проектов')));
   }
   const writable = hub.canWrite(project.id);
-  const items = hub.data.entries.filter((entry) => entry.project_id === project.id && ['folder', 'file'].includes(entry.kind));
+  const items = hub.data.entries.filter((entry) => entry.project_id === project.id && (entry.kind === 'folder' || (entry.kind === 'file' && entry.attrs.current_version)));
   const links = hub.entries('github', project.id);
   const filter = hub.filters.repositories;
   const folders = new Map(items.filter((entry) => entry.kind === 'folder').map((entry) => [entry.id, entry]));
@@ -113,8 +122,11 @@ export function repositories(hub) {
     const children = (childrenByFolder.get(parent) || []).sort((a, b) =>
       a.kind === b.kind ? a.title.localeCompare(b.title) : a.kind === 'folder' ? -1 : 1);
     return simpleList(children, (entry) => {
-      if (entry.kind === 'file') return row(button(`▤ ${entry.title}`, () => showVersions(hub, entry), false, { class: 'fh-entry-link' }),
-        entry.attrs.current_version ? null : badge('Загружается'));
+      if (entry.kind === 'file') {
+        const version = hub.data.attachmentNames.find((item) => item.id === entry.attrs.current_version);
+        return row(button(`▤ ${entry.title}`, () => showVersions(hub, entry), false, { class: 'fh-entry-link' }),
+          version && badge(`v${version.version_no}`), version && muted(`${size(version.size_bytes)} · ${date(version.ready_at)}`));
+      }
       const expanded = filter.expanded.has(entry.id);
       if (!expanded) return button(`▸ ${entry.title}`, () => {
         filter.expanded.add(entry.id);
@@ -160,6 +172,17 @@ export function repositories(hub) {
       row(button('Корень', () => { filter.folder = null; hub.render(); }),
         currentFolder && path(currentFolder)),
       writable && row(
+        button('Корзина', () => {
+          const trash = (hub.data.trash || []).filter((entry) => entry.project_id === project.id &&
+            (hub.manager() || entry.author === hub.member.id));
+          hub.dialog('Корзина проекта', simpleList(trash, (entry) => row(
+            badge(entry.kind === 'folder' ? 'Папка' : 'Файл'), entry.title,
+            button('Восстановить', () => hub.confirm('Вернуть из корзины', `Восстановить «${entry.title}» в исходной папке?`, async () => {
+              await hub.command('restoreDeleted', { id: entry.id, revision: entry.revision });
+              await hub.refresh();
+            })),
+          ), 'Удалённых материалов нет'), project.id);
+        }),
         button('Загрузить файлы', () => uploadForm(hub, project, folder), true),
         button('Новая папка', () => editEntry(hub, 'folder', null, { project: project.id, parent: folder })),
         currentFolder && button('Удалить папку', () => hub.confirm('Удалить папку',

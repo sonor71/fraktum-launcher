@@ -3,6 +3,8 @@ import {
 } from './domain.mjs';
 import { area, badge, button, el, field, label, markdown, muted, row, select, simpleList, stack } from './ui.mjs';
 
+import { mentionPicker } from './collaboration.mjs';
+
 const choices = (values) => values.map((value) => [value, value]);
 const optional = (items, empty = 'Не выбрано') => [['', empty], ...items];
 
@@ -14,6 +16,7 @@ const editSpecs = {
   task: { name: 'Задача', body: 'Описание', fields: [
     ['status', 'Статус', stages, 'planned'], ['priority', 'Приоритет', priorities, 'normal'], ['due', 'Срок', 'date'],
     ['assignee', 'Исполнитель', 'assignees'], ['model', 'Рекомендуемая ИИ-модель', 'models'],
+    ['reasoning', 'Уровень рассуждений', 'text', '', 120], ['blocked_reason', 'Причина блокировки', 'textarea'],
     ['prompt', 'Промт для ИИ', 'textarea'], ['criteria', 'Критерии выполнения', 'textarea'],
   ], attachments: true },
   journal: { name: 'Публикация', body: 'Текст', fields: [
@@ -115,7 +118,7 @@ export function editEntry(hub, kind, existing, defaults = {}) {
     required: scoped, disabled: Boolean(existing || defaults.parent),
   });
   if (scoped) form.append(label('Проект', project));
-  const body = area(entry.body || '', { maxLength: 100000, rows: kind === 'document' ? 13 : 4 });
+  const body = area(entry.body || defaults.body || '', { maxLength: 100000, rows: kind === 'document' ? 13 : 4 });
   if (spec.body) form.append(label(spec.body, body));
   if (kind === 'document') {
     const preview = el('details', null, el('summary', null, 'Предпросмотр Markdown'));
@@ -146,7 +149,7 @@ export function editEntry(hub, kind, existing, defaults = {}) {
       control = select(optional(choices([...new Set(models)])), value);
     } else if (Array.isArray(type)) control = select(choices(type), value);
     else if (typeof type === 'object') control = select(Object.entries(type), value);
-    else if (type === 'textarea') control = area(value, { maxLength: 30000 });
+    else if (type === 'textarea') control = area(value, { maxLength: key === 'blocked_reason' ? 1000 : 30000 });
     else control = field(key === 'version' && kind === 'journal' && !existing ? hub.project(project.value)?.attrs.version || '' : value,
       { type: type === 'github' ? 'url' : type, required: type === 'github', maxLength });
     controls.push([key, control]);
@@ -155,6 +158,27 @@ export function editEntry(hub, kind, existing, defaults = {}) {
   if (grid.childElementCount) form.append(grid);
   const subtasks = kind === 'task' ? subtaskEditor(entry.attrs.subtasks || []) : null;
   if (subtasks) form.append(subtasks.node);
+
+  let mentions;
+  let dependencies;
+  let documents;
+  if (kind === 'task') {
+    mentions = mentionPicker(hub, () => project.value, body, entry.attrs.mentions || []);
+    dependencies = select([], '', { multiple: true, size: 4 });
+    documents = select([], '', { multiple: true, size: 4 });
+    function related(useExisting) {
+      for (const [control, kind, selected] of [
+        [dependencies, 'task', entry.attrs.dependencies || []], [documents, 'document', entry.attrs.documents || []],
+      ]) {
+        control.replaceChildren(...hub.entries(kind, project.value).filter((option) => option.id !== entry.id)
+          .map((option) => el('option', { value: option.id, selected: useExisting && selected.includes(option.id) }, option.title)));
+      }
+    }
+    related(true);
+    project.addEventListener('change', () => { mentions.values.clear(); mentions.refresh(); related(false); });
+    form.append(el('div', { class: 'fh-form-grid' }, label('Зависит от задач', dependencies), label('Связанные документы', documents)),
+      muted('Для выбора нескольких записей удерживайте Ctrl или ⌘.'), mentions.node);
+  }
 
   let task;
   if (kind === 'prompt' && !existing) {
@@ -177,13 +201,19 @@ export function editEntry(hub, kind, existing, defaults = {}) {
   if (attachments) form.append(attachments.node);
   hub.form(existing ? `Редактировать · ${spec.name}` : `Создать · ${spec.name}`, form, async () => {
     const attrs = Object.fromEntries(controls.map(([key, control]) => [key, control.value.trim()]));
-    if (subtasks) attrs.subtasks = subtasks.values.map(({ text, done }) => ({ text: text.trim(), done }));
+    if (subtasks) {
+      attrs.subtasks = subtasks.values.map(({ text, done }) => ({ text: text.trim(), done }));
+      attrs.mentions = Array.from(mentions.values);
+      attrs.dependencies = Array.from(dependencies.selectedOptions, (option) => option.value);
+      attrs.documents = Array.from(documents.selectedOptions, (option) => option.value);
+      attrs.archived = Boolean(entry.attrs.archived && attrs.status === 'done');
+    }
     if (attachments) attrs.attachments = await attachments.values();
     return hub.save({
       ...entry, title: title.value.trim(), body: body.value, attrs,
       project_id: scoped ? project.value : null, parent_id: task ? task.value || null : entry.parent_id,
     });
-  });
+  }, 'Сохранить', existing?.project_id || defaults.project || hub.projectId);
 }
 
 export function showHistory(hub, entry, restoreMarkdown = false) {
