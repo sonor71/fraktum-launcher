@@ -27,12 +27,28 @@ export function progress(items, completed) {
   return items.length ? Math.round(items.filter(completed).length * 100 / items.length) : null;
 }
 
-export function visibleTasks(entries, filters) {
-  return entries.filter((entry) => entry.kind === 'task' &&
-    (!filters.project || entry.project_id === filters.project) &&
+const priorityOrder = ['low', 'normal', 'high', 'urgent'];
+
+export function visibleTasks(entries, filters, now = new Date()) {
+  const localDay = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+  const query = (filters.query || '').trim().toLocaleLowerCase();
+  const matches = entries.filter((entry) => entry.kind === 'task' &&
+    Boolean(entry.attrs.archived) === Boolean(filters.archived) &&
+    (!filters.project || filters.project === '*' || entry.project_id === filters.project) &&
     (!filters.member || entry.attrs.assignee === filters.member) &&
     (!filters.priority || entry.attrs.priority === filters.priority) &&
-    (!filters.status || entry.attrs.status === filters.status));
+    (!filters.status || entry.attrs.status === filters.status) &&
+    (!filters.overdue || (entry.attrs.due && entry.attrs.due < localDay && entry.attrs.status !== 'done')) &&
+    (!query || [entry.title, entry.body, entry.attrs.criteria].some((value) => String(value || '').toLocaleLowerCase().includes(query))));
+  if (filters.sort === 'due') matches.sort((a,b) => (a.attrs.due || '9999').localeCompare(b.attrs.due || '9999'));
+  if (filters.sort === 'priority') matches.sort((a,b) => priorityOrder.indexOf(b.attrs.priority) - priorityOrder.indexOf(a.attrs.priority));
+  return matches;
+}
+
+export function blockers(task, tasks) {
+  const outstanding = (task.attrs.dependencies || []).map((id) => tasks.find((entry) => entry.id === id))
+    .filter((entry) => !entry || entry.attrs.status !== 'done');
+  return [task.attrs.blocked_reason, ...outstanding.map((entry) => entry?.title || 'Связанная задача недоступна')].filter(Boolean);
 }
 
 export function online(member, now = Date.now()) {

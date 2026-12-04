@@ -1,9 +1,11 @@
 import {
-  aiCategories, date, documentCategories, events, online, priorities, progress, projectStatuses,
+  aiCategories, blockers, date, documentCategories, events, online, priorities, progress, projectStatuses,
   publicationTypes, roles, stages, visibleTasks,
 } from './domain.mjs';
 import { editEntry, editMember, showHistory } from './editors.mjs';
 import { area, badge, button, el, field, label, link, markdown, meter, muted, pane, row, select, simpleList, stack } from './ui.mjs';
+
+import { codexDialog, saveCodexResult, mentionPicker } from './collaboration.mjs';
 
 const newest = (items) => [...items].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 const choices = (values) => values.map((value) => [value, value]);
@@ -49,28 +51,36 @@ function discussion(hub, entry) {
   render(comments());
   items.addEventListener('fhub:refresh', () => render(comments()));
   const input = area('', { required: true, rows: 2, maxLength: 10000, placeholder: 'Написать комментарий' });
-  const form = el('form', { class: 'fh-form' }, label('Комментарий', input),
-    el('button', { type: 'submit', class: 'fh-button primary' }, 'Отправить'));
+  const mentions = mentionPicker(hub, () => entry.project_id, input);
+  const submit = el('button', { type: 'submit', class: 'fh-button primary' }, 'Отправить');
+  const form = el('form', { class: 'fh-form' }, label('Комментарий', input), mentions.node, submit);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const comment = input.value.trim();
-    if (!comment) return;
+    if (!comment || submit.disabled) return;
+    submit.disabled = true;
     hub.run(async () => {
       const created = await hub.save({
-        kind: 'comment', project_id: entry.project_id, parent_id: entry.id, title: 'Комментарий', body: comment, attrs: {},
+        kind: 'comment', project_id: entry.project_id, parent_id: entry.id, title: 'Комментарий', body: comment, attrs: { mentions: Array.from(mentions.values) },
       });
       input.value = '';
+      mentions.values.clear();
+      mentions.refresh();
       const current = comments();
       render(current.some((item) => item.id === created.id) ? current : [...current, created]);
-    });
+    }).finally(() => { submit.disabled = false; });
   });
   return pane('Обсуждение', items, hub.canWrite(entry.project_id) ? form : null);
 }
 
-function showTask(hub, entry) {
+export function showTask(hub, entry) {
   const attrs = entry.attrs;
   const writable = hub.canWrite(entry.project_id);
   const subtasks = attrs.subtasks || [];
+  const related = hub.entries('task', entry.project_id);
+  const dependencies = related.filter((item) => (attrs.dependencies || []).includes(item.id));
+  const blocking = blockers(entry, related);
+  const docs = hub.entries('document', entry.project_id).filter((item) => (attrs.documents || []).includes(item.id));
   const linkedPrompts = hub.entries('prompt', entry.project_id).filter((item) => item.parent_id === entry.id);
   const move = select(Object.entries(stages), attrs.status, { disabled: !writable });
   const subtasksPane = pane('Подзадачи', meter(progress(subtasks, (item) => item.done)),
@@ -101,6 +111,11 @@ function showTask(hub, entry) {
       `Автор · ${hub.memberName(entry.author)}`, `Исполнитель · ${hub.memberName(attrs.assignee)}`,
       attrs.due && `Срок · ${attrs.due}`),
     label('Статус', move), text(entry.body), subtasksPane,
+    blocking.length && pane('Заблокировано', simpleList(blocking, (reason) => reason)),
+    dependencies.length && pane('Зависимости', simpleList(dependencies, (task) =>
+      row(entryButton(task, () => showTask(hub, task)), badge(stages[task.attrs.status])))),
+    docs.length && pane('Документы', simpleList(docs, (doc) => entryButton(doc, () => showDocument(hub, doc)))),
+
     attrs.criteria && pane('Критерии выполнения', text(attrs.criteria)),
     (attrs.model || attrs.prompt || linkedPrompts.length) && pane('Работа с ИИ',
       attrs.model && badge(attrs.model), attrs.prompt && el('pre', null, attrs.prompt),
@@ -108,17 +123,29 @@ function showTask(hub, entry) {
       simpleList(linkedPrompts, (item) => entryButton(item, () => showAI(hub, item)), 'Нет связанных материалов')),
     attachments(hub, entry), discussion(hub, entry),
     row(button('История', () => showHistory(hub, entry)),
+      button('Контекст для Codex', () => codexDialog(hub, entry)),
+      writable && button('Результат Codex', () => saveCodexResult(hub, entry)),
+      writable && button('Дублировать', () => editEntry(hub, 'task', null, {
+        project: entry.project_id, title: `Копия · ${entry.title}`.slice(0, 180), body: entry.body,
+        attrs: { ...attrs, status: 'planned', archived: false, due: '', assignee: '', mentions: [],
+          subtasks: subtasks.map((item) => ({ ...item, done: false })) },
+      })),
+      writable && attrs.status === 'done' && button(attrs.archived ? 'Вернуть из архива' : 'В архив', () => hub.run(async () => {
+        const updated = await hub.save({ ...entry, attrs: { ...attrs, archived: !attrs.archived } });
+        showTask(hub, updated);
+      })),
       writable && button('Редактировать', () => editEntry(hub, 'task', entry)),
       writable && button('Сохранить материал ИИ', () => editEntry(hub, 'prompt', null, { project: entry.project_id, parent: entry.id })),
       writable && button('Удалить', () => remove(hub, entry))),
   ), entry.project_id);
 }
 
-function showPublication(hub, entry) {
+export function showPublication(hub, entry) {
   const writable = hub.canWrite(entry.project_id);
   hub.dialog(entry.title, stack(row(badge(publicationTypes[entry.attrs.type]), hub.project(entry.project_id)?.title,
     entry.attrs.version && badge(entry.attrs.version), hub.memberName(entry.author), date(entry.created_at)),
-  text(entry.body), attachments(hub, entry), discussion(hub, entry),
+  text(entry.body), entry.attrs.task_id && button('Перейти к задаче', () => hub.run(() => hub.open(entry.attrs.task_id, 'task'))),
+  attachments(hub, entry), discussion(hub, entry),
   writable && row(button('Редактировать', () => editEntry(hub, 'journal', entry)), button('Удалить', () => remove(hub, entry)))), entry.project_id);
 }
 
@@ -207,35 +234,49 @@ export function tasks(hub) {
   const filter = hub.filters.tasks;
   const set = (key) => (event) => { filter[key] = event.target.value; hub.render(); };
   const effective = { ...filter, project: filter.project || hub.projectId };
-  const tasks = visibleTasks(hub.data.entries, effective);
   const writable = hub.projects().some((project) => hub.canWrite(project.id));
   const control = (key, title, labels) => label(title, select(withAll('Все', labels), filter[key], { onchange: set(key) }));
+  const search = field(filter.query || '', { type: 'search', placeholder: 'Найти задачу', 'aria-label': 'Найти задачу',
+    oninput: (event) => { filter.query = event.target.value; board.replaceChildren(...lanes()); } });
+  const switchFilter = (key, title) => el('label', { class: 'fh-check' }, field('', {
+    type: 'checkbox', checked: Boolean(filter[key]), onchange: (event) => { filter[key] = event.target.checked; hub.render(); },
+  }), title);
+  const board = el('div', { class: 'fh-board' });
+  board.replaceChildren(...lanes());
   return stack(heading('Задачи', writable && button('Новая задача', () =>
     editEntry(hub, 'task', null, { project: effective.project === '*' ? '' : effective.project }), true)),
+  row(search, button(filter.member === hub.member.id ? 'Все исполнители' : 'Мои задачи', () => {
+    filter.member = filter.member === hub.member.id ? '' : hub.member.id;
+    hub.render();
+  }), switchFilter('overdue', 'Просроченные'), switchFilter('archived', 'Архив'),
+  select([['recent','По обновлению'], ['due','По сроку'], ['priority','По приоритету']], filter.sort || 'recent',
+    { 'aria-label': 'Сортировка задач', onchange: set('sort') })),
   el('div', { class: 'fh-form-grid fh-filters' },
     control('member', 'Исполнитель', hub.data.members.map((member) => [member.id, member.name])),
     label('Проект', select(withAll(hub.projectId ? 'Выбранный проект' : 'Все', [
       ...(hub.projectId ? [['*', 'Все проекты']] : []), ...hub.projects().map((project) => [project.id, project.title]),
     ]), filter.project, { onchange: set('project') })),
-    control('priority', 'Приоритет', Object.entries(priorities)), control('status', 'Статус', Object.entries(stages))),
-  el('div', { class: 'fh-board' }, Object.entries(stages).filter(([status]) => !filter.status || status === filter.status)
+    control('priority', 'Приоритет', Object.entries(priorities)), control('status', 'Статус', Object.entries(stages))), board);
+
+  function lanes() {
+    const matches = visibleTasks(newest(hub.data.entries), { ...effective, query: filter.query });
+    return Object.entries(stages).filter(([status]) => !filter.status || status === filter.status)
     .map(([status, name]) => {
-      const laneTasks = filter.project === '*' ? visibleTasks(hub.data.entries, { ...effective, project: '' }) : tasks;
-      const cards = laneTasks.filter((task) => task.attrs.status === status);
+      const cards = matches.filter((task) => task.attrs.status === status);
       const lane = el('section', { class: `fh-lane ${status}` },
-        el('header', null, el('h3', null, name), badge(cards.length)), cards.length ? newest(cards).map((task) => {
-          const editable = hub.canWrite(task.project_id);
+        el('header', null, el('h3', null, name), badge(cards.length)), cards.length ? cards.map((task) => {
+          const editable = hub.canWrite(task.project_id) && !task.attrs.archived;
           const attrs = task.attrs;
           const percent = progress(attrs.subtasks || [], (subtask) => subtask.done);
           return el('article', { class: 'fh-task', draggable: editable,
             ondragstart: (event) => {
               if (editable) {
-                event.dataTransfer.setData('application/x-fhub-task', task.id);
+                event.dataTransfer.setData('application/x-fhub-task', `${task.id}:${task.revision}`);
                 event.dataTransfer.effectAllowed = 'move';
               }
             } },
           entryButton(task, () => showTask(hub, task)),
-          row(badge(priorities[attrs.priority], attrs.priority), percent !== null && badge(`${percent}%`)),
+          row(badge(priorities[attrs.priority], attrs.priority), percent !== null && badge(`${percent}%`), blockers(task, hub.entries('task', task.project_id)).length > 0 && badge('Заблокирована', 'high')),
           muted(hub.project(task.project_id)?.title), muted(hub.memberName(attrs.assignee)), attrs.due && el('time', null, attrs.due));
         }) : muted('Нет задач'));
       lane.addEventListener('dragover', (event) => {
@@ -250,14 +291,18 @@ export function tasks(hub) {
       lane.addEventListener('drop', (event) => {
         event.preventDefault();
         lane.classList.remove('drop');
-        const id = event.dataTransfer.getData('application/x-fhub-task');
+        const [id, revision] = event.dataTransfer.getData('application/x-fhub-task').split(':');
         const task = hub.entries('task').find((entry) => entry.id === id);
         if (task && hub.canWrite(task.project_id) && task.attrs.status !== status) {
-          hub.run(() => hub.save({ ...task, attrs: { ...task.attrs, status } }));
+          hub.run(() => {
+            if (task.revision !== Number(revision)) throw new Error('Задача изменилась во время перемещения. Повторите действие');
+            return hub.save({ ...task, attrs: { ...task.attrs, status } });
+          });
         }
       });
       return lane;
-    })));
+    });
+  }
 }
 
 export function journal(hub) {
@@ -283,7 +328,7 @@ export function journal(hub) {
         activityLine(hub, event))) : blank('Нет публикаций в выбранном разделе'));
 }
 
-function showDocument(hub, entry) {
+export function showDocument(hub, entry) {
   const writable = hub.canWrite(entry.project_id);
   hub.dialog(entry.title, stack(row(badge(entry.attrs.category), hub.project(entry.project_id)?.title, date(entry.updated_at),
     hub.memberName(entry.updated_by)), markdown(entry.body), attachments(hub, entry),
@@ -325,7 +370,7 @@ export function knowledge(hub) {
   row(searchInput(filter, refresh, 'Поиск по документации'), categoryPicker(filter, documentCategories, refresh)), list);
 }
 
-function showAI(hub, entry) {
+export function showAI(hub, entry) {
   const writable = hub.canWrite(entry.project_id);
   const linkedTask = hub.entries('task', entry.project_id).find((task) => task.id === entry.parent_id);
   hub.dialog(entry.title, stack(
@@ -376,7 +421,7 @@ export function team(hub) {
       const last = hub.data.activity.find((event) => event.actor === member.id && (!project || event.project_id === project.id));
       return el('div', { class: 'fh-member' },
         el('span', { class: `fh-avatar ${online(member) ? 'online' : ''}`, 'aria-hidden': 'true' }, member.name.slice(0, 1).toUpperCase()),
-        stack(el('strong', null, member.name), row(badge(roles[member.role]), badge(
+        stack(button(member.name, () => showMember(hub, member), false, { class: 'fh-entry-link' }), row(badge(roles[member.role]), badge(
           !member.active ? 'Доступ отключён' : online(member) ? 'Онлайн' : 'Офлайн', online(member) ? 'online' : ''),
         granted && badge('В проекте')), last && muted(`${events[last.event]} · ${last.detail.title} · ${date(last.created_at)}`)),
         row(canEdit && button('Роль и доступ', () => editMember(hub, member)),
@@ -385,4 +430,32 @@ export function team(hub) {
             await hub.refresh();
           }))));
     }, 'Сотрудники не добавлены'));
+}
+
+export function showMember(hub, person) {
+  const panel = el('div', { class: 'fh-stack', 'data-fhub-refresh': '' }, muted('Загружаем активность…'));
+  async function refresh() {
+    try {
+      const current = hub.data.members.find((member) => member.id === person.id) || person;
+      const activity = await hub.command('memberActivity', current.id);
+      if (!panel.isConnected) return;
+      const assigned = hub.entries('task').filter((task) => task.attrs.assignee === current.id);
+      const publications = newest(hub.entries('journal').filter((item) => item.author === current.id));
+      const items = (entries) => simpleList(entries.slice(0, 10), (entry) =>
+        entryButton(entry, () => hub.run(() => hub.open(entry.id, entry.kind))));
+      panel.replaceChildren(
+        row(badge(roles[current.role]), badge(online(current) ? 'Онлайн' : 'Офлайн', online(current) ? 'online' : ''),
+          current.last_seen && muted(`Последняя активность · ${date(current.last_seen)}`)),
+        pane('Текущие задачи', items(newest(assigned.filter((task) => task.attrs.status !== 'done')))),
+        pane('Недавно выполнено', items(newest(assigned.filter((task) => task.attrs.status === 'done')))),
+        pane('Последние публикации', items(publications)),
+        pane('Последние изменения', simpleList(activity, (event) => activityLine(hub, event))),
+      );
+    } catch (error) {
+      if (panel.isConnected) panel.replaceChildren(muted(hub.errorText(error)));
+    }
+  }
+  hub.dialog(person.name, panel, '');
+  panel.addEventListener('fhub:refresh', refresh);
+  void refresh();
 }

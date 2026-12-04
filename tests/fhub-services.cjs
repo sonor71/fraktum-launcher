@@ -44,8 +44,9 @@ async function newVersion(client, project, name, content) {
   const reservation = data(await client.rpc('fhub_reserve_file', {
     target_project: project, target_folder: null, filename: name, bytes: bytes.length, message: 'Integration test',
   }));
-  data(await client.storage.from('fhub-files').upload(reservation.object_key, bytes, {
-    contentType: 'application/octet-stream',
+  const source = new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } });
+  data(await client.storage.from('fhub-files').upload(reservation.object_key, source, {
+    contentType: 'application/octet-stream', duplex: 'half',
   }));
   return data(await client.rpc('fhub_finish_file', { version_id: reservation.id }));
 }
@@ -70,14 +71,35 @@ async function main() {
   const first = await newVersion(developer.client, project.id, 'sample.txt', 'first content');
   const second = await newVersion(developer.client, project.id, 'sample.txt', 'second content');
   assert.equal(first.entry_id, second.entry_id);
-  const download = async (version) => (data(await observer.client.storage.from('fhub-files').download(version.object_key))).text();
+  assert.equal(first.version_no, 1);
+  assert.equal(second.version_no, 2);
+  assert.equal(data(await developer.client.rpc('fhub_file_limit')), 26214400);
+  const download = async (version) => {
+    const stream = data(await observer.client.storage.from('fhub-files').download(version.object_key).asStream());
+    return new Response(stream).text();
+  };
   assert.equal(await download(second), 'second content');
   assert((await outsider.client.storage.from('fhub-files').download(first.object_key)).error);
   const restored = data(await developer.client.rpc('fhub_restore_file', { version_id: first.id }));
   assert.equal(await download(restored), 'first content');
   const current = data(await observer.client.from('fhub_entries').select('attrs').eq('id', first.entry_id).single());
   assert.equal(current.attrs.current_version, restored.id);
-  console.log('Verified byte-for-byte private Storage, immutable versions and restore');
+  assert.equal(restored.version_no, 3);
+  const old = data(await developer.client.rpc('fhub_reserve_file', {
+    target_project: project.id, target_folder: null, filename: 'interrupted.bin', bytes: 3, message: 'Interrupted test',
+  }));
+  data(await developer.client.storage.from('fhub-files').upload(old.object_key, Buffer.from('abc'), {
+    contentType: 'application/octet-stream',
+  }));
+  assert.match(old.id, /^[a-f0-9-]{36}$/);
+  execFileSync('psql', [DB_URL, '-v', 'ON_ERROR_STOP=1', '-c',
+    `update public.fhub_versions set created_at = now() - interval '3 hours' where id = '${old.id}';`]);
+  const expired = data(await service.rpc('fhub_cleanup_claim')).find((item) => item.id === old.id);
+  assert.equal(expired.object_key, old.object_key);
+  assert.equal(data(await service.rpc('fhub_cleanup_finish', { target: old.id })), false, 'keep reservation while bytes remain');
+  data(await service.storage.from('fhub-files').remove([expired.object_key]));
+  assert.equal(data(await service.rpc('fhub_cleanup_finish', { target: old.id })), true);
+  console.log('Verified streamed private Storage, immutable versions, restore and interrupted upload cleanup');
 
   const task = await save(developer.client, { kind: 'task', project_id: project.id, title: 'Realtime task',
     attrs: { status: 'planned', priority: 'normal', assignee: developer.id } });
@@ -110,6 +132,18 @@ async function main() {
   }
 
   console.log('Verified authenticated Realtime delivery to a second account');
+  const alert = data(await observer.client.from('fhub_notifications').select('*').eq('kind','file_version').eq('entry_id', first.entry_id));
+  assert.equal(alert.length, 3);
+  assert(alert.every((item) => item.recipient === observer.id));
+  data(await observer.client.rpc('fhub_mark_notifications', { target: alert[0].id }));
+  const read = data(await observer.client.from('fhub_notifications').select('read_at').eq('id',alert[0].id).single());
+  assert(read.read_at);
+  assert.deepEqual(data(await outsider.client.rpc('fhub_search', { query: 'sample.txt' })), []);
+  assert(data(await observer.client.rpc('fhub_search', { query: 'sample.txt' })).some((hit) => hit.id === first.entry_id));
+  data(await owner.client.rpc('fhub_set_project_member', { target_project: project.id, target_member: observer.id, granted: false }));
+  assert.deepEqual(data(await observer.client.rpc('fhub_search', { query: 'sample.txt' })), []);
+  assert.deepEqual(data(await observer.client.from('fhub_notifications').select('id').eq('project_id',project.id)), []);
+  console.log('Verified private notifications, read state, search and project revocation');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

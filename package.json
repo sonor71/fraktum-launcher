@@ -1,6 +1,6 @@
 {
   "name": "fraktum-launcher",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Fraktum Game Launcher",
   "main": "main.js",
   "author": "Fraktum Studio",
@@ -43,6 +43,7 @@
       "!**/*.map",
       "!supabase/**/*",
       "!tests/**/*",
+      "!scripts/**/*",
       "!launcher.config.json",
       "!**/.env",
       "!**/.env.*"
