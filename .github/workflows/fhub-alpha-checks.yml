@@ -38,3 +38,27 @@ jobs:
             dist/Fraktum-Launcher-Setup-1.2.0.exe
             dist/*.blockmap
           if-no-files-found: error
+
+  supabase:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.83.0
+      - run: ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci
+      - name: Start isolated Supabase
+        run: supabase start -x edge-runtime,studio,mailpit,imgproxy,logflare,vector,supavisor,postgres-meta
+      - name: Check RLS, Realtime and file contents
+        shell: bash
+        run: |
+          set -a
+          source <(supabase status -o env)
+          set +a
+          psql "$DB_URL" -f tests/fhub-access.sql
+          node tests/fhub-services.cjs

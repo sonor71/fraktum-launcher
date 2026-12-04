@@ -1,0 +1,105 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+const { createClient } = require('@supabase/supabase-js');
+const WebSocket = require('ws');
+
+const { API_URL, ANON_KEY, SERVICE_ROLE_KEY, DB_URL } = process.env;
+if (!API_URL || !ANON_KEY || !SERVICE_ROLE_KEY || !DB_URL || new URL(API_URL).hostname !== '127.0.0.1'
+    || new URL(DB_URL).hostname !== '127.0.0.1') {
+  throw new Error('Use an isolated local Supabase instance. Load its environment with supabase status -o env.');
+}
+
+const options = { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: WebSocket } };
+const service = createClient(API_URL, SERVICE_ROLE_KEY, options);
+const suffix = randomUUID();
+
+function data(response) {
+  assert.ifError(response.error);
+  return response.data;
+}
+
+async function newAccount(name) {
+  const email = `${name}+${suffix}@example.org`;
+  const password = randomUUID();
+  const { user } = data(await service.auth.admin.createUser({ email, password, role: 'authenticated', email_confirm: true }));
+  const client = createClient(API_URL, ANON_KEY, options);
+  const { session } = data(await client.auth.signInWithPassword({ email, password }));
+  await client.realtime.setAuth(session.access_token);
+  return { client, id: user.id };
+}
+
+async function save(client, input) {
+  return data(await client.rpc('fhub_save_entry', {
+    entry_kind: input.kind, entry_project: input.project_id || null, entry_parent: input.parent_id || null,
+    entry_title: input.title, entry_body: input.body || '', entry_attrs: input.attrs,
+    entry_id: input.id || null, expected_revision: input.revision || null, remove_entry: false,
+  }));
+}
+
+async function newVersion(client, project, name, content) {
+  const bytes = Buffer.from(content);
+  const reservation = data(await client.rpc('fhub_reserve_file', {
+    target_project: project, target_folder: null, filename: name, bytes: bytes.length, message: 'Integration test',
+  }));
+  data(await client.storage.from('fhub-files').upload(reservation.object_key, bytes, {
+    contentType: 'application/octet-stream',
+  }));
+  return data(await client.rpc('fhub_finish_file', { version_id: reservation.id }));
+}
+
+async function main() {
+  const owner = await newAccount('owner');
+  const developer = await newAccount('developer');
+  const observer = await newAccount('observer');
+  const outsider = await newAccount('outsider');
+  assert.match(owner.id, /^[a-f0-9-]{36}$/);
+  execFileSync('psql', [DB_URL, '-v', 'ON_ERROR_STOP=1', '-c',
+    `insert into public.fhub_members(id,name,role) values ('${owner.id}','CI owner','owner');`],
+  { stdio: 'pipe' });
+
+  const project = await save(owner.client, { kind: 'project', title: `Integration project ${suffix}`, attrs: { status: 'active' } });
+  for (const [role, member] of [['developer', developer], ['observer', observer]]) {
+    data(await owner.client.rpc('fhub_set_member', { member_id: member.id, member_name: role, member_role: role, member_active: true }));
+    data(await owner.client.rpc('fhub_set_project_member', { target_project: project.id, target_member: member.id, granted: true }));
+  }
+  assert.deepEqual(data(await outsider.client.from('fhub_entries').select('id')), []);
+
+  const task = await save(developer.client, { kind: 'task', project_id: project.id, title: 'Realtime task',
+    attrs: { status: 'planned', priority: 'normal', assignee: developer.id } });
+  const ready = Promise.withResolvers();
+  const changed = Promise.withResolvers();
+  const channel = observer.client.channel(`fhub-test-${suffix}`)
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'fhub_entries', filter: `id=eq.${task.id}` },
+      (payload) => changed.resolve(payload.new))
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') ready.resolve();
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') ready.reject(new Error(`Realtime subscription: ${status}`));
+    });
+  const deadline = AbortSignal.timeout(30000);
+  const timeout = new Promise((_, reject) => deadline.addEventListener('abort', () => reject(new Error('Realtime timed out')), { once: true }));
+  try {
+    await Promise.race([ready.promise, timeout]);
+    await save(developer.client, { ...task, attrs: { ...task.attrs, status: 'done' } });
+    const row = await Promise.race([changed.promise, timeout]);
+    assert.equal(row.attrs.status, 'done');
+  } finally {
+    await observer.client.removeChannel(channel);
+  }
+
+  const first = await newVersion(developer.client, project.id, 'sample.txt', 'first content');
+  const second = await newVersion(developer.client, project.id, 'sample.txt', 'second content');
+  assert.equal(first.entry_id, second.entry_id);
+  const download = async (version) => (data(await observer.client.storage.from('fhub-files').download(version.object_key))).text();
+  assert.equal(await download(second), 'second content');
+  assert((await outsider.client.storage.from('fhub-files').download(first.object_key)).error);
+  const restored = data(await developer.client.rpc('fhub_restore_file', { version_id: first.id }));
+  assert.equal(await download(restored), 'first content');
+  const current = data(await observer.client.from('fhub_entries').select('attrs').eq('id', first.entry_id).single());
+  assert.equal(current.attrs.current_version, restored.id);
+  console.log('Verified authenticated Realtime delivery, file bytes, private Storage, immutable versions and restore');
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1; });
