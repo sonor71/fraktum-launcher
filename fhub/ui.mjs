@@ -35,6 +35,19 @@ export function simpleList(items, render, empty = 'Пока записей не�
   return items.length ? el('ul', { class: 'fh-list' }, items.map((item) => el('li', null, render(item)))) : muted(empty);
 }
 
+export function githubRepositoryUrl(value) {
+  // Repository links use the same owner/name format as the stored GitHub entry.
+  return typeof value === 'string' && /^https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/?$/i.test(value)
+    && !/\/\.{1,2}\/?$/.test(value) ? new URL(value).href : null;
+}
+
+export function githubActions(entry, copy, text = entry.title) {
+  const url = githubRepositoryUrl(entry.attrs.url);
+  return [link(text, url, true), url && button('Копировать ссылку', () => copy(url), false, {
+    'aria-label': `Копировать ссылку на ${entry.title}`,
+  })];
+}
+
 export function link(text, value, github = false) {
   try {
     const target = new URL(value);

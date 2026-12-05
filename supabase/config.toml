@@ -11,3 +11,7 @@ enable_signup = true
 [functions.fhub-session]
 # This endpoint verifies the Launcher JWT against the Launcher's Auth API.
 verify_jwt = false
+
+[functions.fhub-github]
+# The handler checks user JWTs with Auth and verifies optional webhook HMAC separately.
+verify_jwt = false

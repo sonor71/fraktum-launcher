@@ -123,6 +123,7 @@ export function redactContext(source) {
 const contextFields = {
   project: 'Описание проекта', task: 'Описание задачи', subtasks: 'Подзадачи', criteria: 'Критерии выполнения',
   issues: 'Известные ошибки', documents: 'Связанные документы', files: 'Выбранные версии файлов',
+  github: 'GitHub и связанные изменения',
   changes: 'Последние связанные изменения', model: 'Модель и уровень рассуждений',
 };
 const budgets = { short: 450, normal: 1400, full: 4000 };
@@ -146,16 +147,16 @@ export function codexDialog(hub, task) {
     return { entry, file };
   });
   const chosen = Object.entries(contextFields).map(([key, title]) => ({
-    key, title, check: field('', { type: 'checkbox', checked: key !== 'files' }),
+    key, title, check: field('', { type: 'checkbox', checked: !['files','github'].includes(key) }),
   }));
   const volume = select([['short','Краткий'],['normal','Стандартный'],['full','Подробный']], 'normal');
   const preview = area('', { readOnly: true, rows: 15 });
-  const state = { history: [], fileText: new Map() };
+  const state = { history: [], fileText: new Map(), github: '', githubFiles: new Map() };
   const model = hub.entries('model').find((entry) => entry.title === task.attrs.model);
   function generate() {
     const include = new Set(chosen.filter((item) => item.check.checked).map((item) => item.key));
     preview.value = taskContext({
-      task, project: project?.body,
+      task, project: project ? `${project.title}\n${project.body}` : '',
       subtasks: (task.attrs.subtasks || []).map((item) => `- [${item.done ? 'x' : ' '}] ${item.text}`).join('\n'),
       criteria: task.attrs.criteria,
       issues: hub.entries('journal', task.project_id).filter((entry) => entry.attrs.type === 'issue')
@@ -167,17 +168,67 @@ export function codexDialog(hub, task) {
           const source = state.fileText.get(version);
           return `- ${entry.title} · версия FHub ${version}${source ? `\n${source}` : ''}`;
         }).join('\n'),
+      github: [state.github, ...state.githubFiles.values()].filter(Boolean).join('\n\n'),
       changes: state.history.slice(0, 10).map((event) => `- ${date(event.created_at)} · ${event.detail.title} · редакция ${event.detail.revision}`).join('\n'),
       model: [task.attrs.model, task.attrs.reasoning || model?.attrs.reasoning].filter(Boolean).join(' · '),
     }, include, volume.value);
   }
   const status = muted('Загружаем историю задачи…');
+  const github = el('div', { class: 'fh-stack' });
+  const enableGitHub = chosen.find((item) => item.key === 'github').check;
+  let requestNo = 0;
+  async function loadGitHub() {
+    const current = ++requestNo;
+    state.github = '';
+    state.githubFiles.clear();
+    generate();
+    if (!enableGitHub.checked) { github.replaceChildren(); return; }
+    github.replaceChildren(muted('Проверяем право на связанные записи GitHub…'));
+    const req = (op, params = {}) => hub.command('github', { op, project: task.project_id, ...params });
+    try {
+      const records = await req('taskLinks', { task: task.id });
+      if (!github.isConnected || current !== requestNo) return;
+      const lines = records.map((entry) => `- ${entry.repository.name} · ${entry.kind} ${entry.target || entry.repository.url}`);
+      const firstBranch = records.find((entry) => entry.kind === 'branch');
+      if (firstBranch) {
+        try {
+          const commits = await req('history', { repository: firstBranch.repository_id, ref: firstBranch.target });
+          lines.push(...commits.slice(0, 4).map((commit) =>
+            `- ${commit.sha.slice(0,8)} · ${commit.message.split('\n')[0]}`));
+        } catch { /* The branch can disappear between requests. */ }
+      }
+      if (!github.isConnected || current !== requestNo) return;
+      state.github = redactContext(lines.join('\n'));
+      const linkedFiles = records.filter((entry) => entry.kind === 'file').slice(0, 20);
+      github.replaceChildren(simpleList(linkedFiles, (entry) => {
+        const input = field('', { type: 'checkbox' });
+        input.addEventListener('change', () => hub.run(async () => {
+          if (!input.checked) { state.githubFiles.delete(entry.id); generate(); return; }
+          if (/(?:^|\.)env(?:\.|$)|\.(?:pem|pfx|p12|key)$|(?:^|[-_./])(?:credentials|secrets)(?:[-_./]|$)/i.test(entry.target)) {
+            input.checked = false;
+            throw new Error('Файлы с учётными данными исключены из контекста');
+          }
+          const file = await req('file', { repository: entry.repository_id, path: entry.target, ref: entry.revision });
+          if (!input.checked || !input.isConnected || current !== requestNo) return;
+          const source = file.preview?.text;
+          if (!source) { input.checked = false; throw new Error('Для этого файла доступна только ссылка'); }
+          state.githubFiles.set(entry.id, redactContext(`### ${entry.target}\n${source}`).slice(0, 4000));
+          generate();
+        }));
+        return el('label', { class: 'fh-check' }, input, `Добавить текст · ${entry.target}`);
+      }, 'Связанных файлов для выбора нет'));
+      generate();
+    } catch (error) {
+      if (github.isConnected && current === requestNo) github.replaceChildren(muted(hub.errorText(error)));
+    }
+  }
+  enableGitHub.addEventListener('change', () => void loadGitHub());
   const scope = stack(
     label('Объём', volume),
     el('div', { class: 'fh-form-grid' }, chosen.map(({ check, title }) => el('label', { class: 'fh-check' }, check, title))),
     el('details', null, el('summary', null, 'Выбрать версии файлов'), simpleList(fileControls,
       ({ entry, file }) => el('label', { class: 'fh-check' }, file, entry.title), 'Доступных файлов нет')),
-    status, label('Предпросмотр контекста', preview),
+    github, status, label('Предпросмотр контекста', preview),
     row(button('Копировать контекст', () => hub.copy(preview.value), true)),
   );
   scope.addEventListener('change', generate);

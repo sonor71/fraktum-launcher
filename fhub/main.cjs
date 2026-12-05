@@ -8,6 +8,7 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { fileURLToPath } = require('node:url');
 const path = require('node:path');
+const { makeGitHubBridge } = require('./github-main.cjs');
 const { resolveFHubConfig, serviceUrl } = require('./config.cjs');
 
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -70,7 +71,8 @@ function preview(bytes, name) {
   return null;
 }
 
-function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
+function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, shell, safeStorage, userDir }) {
+  const github = makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, filename, preview });
   let connection;
   let generation = 0;
   let serial = Promise.resolve();
@@ -160,7 +162,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
     if (requestGeneration !== generation) return null;
     if (!member) { clear(); return null; }
     clear(false);
-    const current = { client, member, token, sharedAuth: config.sharedAuth };
+    const current = { client, member, token, config, sharedAuth: config.sharedAuth };
     connection = current;
     if (!config.sharedAuth) client.auth.startAutoRefresh();
     const channel = client.channel('fhub-data');
@@ -377,9 +379,17 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile }) {
   });
 
   ipcMain.handle('fhub:command', async (event, operation, value) => {
-    if (!trusted(event) || !Object.hasOwn(handlers, operation) || !connection) throw new Error('Нет доступа к FHub');
+    if (!trusted(event) || (operation !== 'github' && !Object.hasOwn(handlers, operation)) || !connection) throw new Error('Нет доступа к FHub');
     const current = connection;
-    const output = await handlers[operation](current.client, value);
+    let output;
+    try {
+      output = operation === 'github' ? await github(current, value, () => current === connection) : await handlers[operation](current.client, value);
+    } catch (error) {
+      if (current === connection && operation === 'github' && Number.isInteger(error?.status)) {
+        return { githubFailure: { status: error.status, message: error.message } };
+      }
+      throw error;
+    }
     if (current !== connection) throw new Error('Сеанс FHub завершён');
     return output;
   });

@@ -189,4 +189,36 @@ select pg_temp.check_result((select count(*)=1 from public.fhub_notifications wh
 select pg_temp.use_account('d0000000-0000-4000-8000-000000000003');
 select pg_temp.check_result((select count(*)=0 from public.fhub_versions where entry_id=:'file'), 'revocation protects version history');
 select pg_temp.check_result(not public.fhub_touch(), 'revoked account no longer has access');
+-- GitHub metadata is server-only, even for an authenticated project owner.
+reset role;
+insert into public.fhub_github_repositories(id,project_id,github_id)
+values('d0000000-0000-4000-8000-000000000050', :'project', '42');
+insert into public.fhub_github_task_links(project_id,repository_id,task_id,kind,target)
+values(:'project','d0000000-0000-4000-8000-000000000050',:'task','branch','review');
+set local role authenticated;
+select pg_temp.use_account('d0000000-0000-4000-8000-000000000001');
+select pg_temp.check_result((select can_write from public.fhub_github_scope(:'project')), 'owner GitHub write scope');
+do $$
+begin
+  begin
+    perform count(*) from public.fhub_github_repositories;
+    raise exception 'Direct repository access must be denied';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform count(*) from public.fhub_github_task_links;
+    raise exception 'Direct private task links must be denied';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform count(*) from public.fhub_github_events;
+    raise exception 'Direct private event access must be denied';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+select pg_temp.use_account('d0000000-0000-4000-8000-000000000004');
+select pg_temp.check_result((select count(*)=0 from public.fhub_github_scope(:'project')), 'project revocation closes GitHub scope');
+set local role service_role;
+select pg_temp.check_result((select count(*)=1 from public.fhub_github_task_links where task_id=:'task'), 'Edge service can read private metadata');
 rollback;
