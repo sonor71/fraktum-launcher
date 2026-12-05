@@ -1,3 +1,5 @@
+import { intelligencePanel } from './intelligence-view.mjs';
+import { safeContextPath } from './intelligence-domain.mjs';
 import { area, badge, button, el, field, label, link, markdown, muted, pane, row, select, simpleList, stack } from './ui.mjs';
 import { runtimeView } from './runtime-view.mjs';
 import { connectLiveComms } from './comms-view.mjs';
@@ -61,7 +63,9 @@ function createScreen(hub, project, target) {
   const header = el('header',{class:'fh-live-top fh-row'});
   const status = el('footer',{class:'fh-live-status','aria-live':'polite'});
   const left = el('aside',{class:'fh-live-side'});
-  const right = el('aside',{class:'fh-live-side'});
+  const assistantHost=el('div',{hidden:true});
+  const rightDetails=el('div',{class:'fh-stack'});
+  const right = el('aside',{class:'fh-live-side'},assistantHost,rightDetails);
   const center = el('main',{class:'fh-live-center'});
   const tabs = el('div',{class:'fh-live-tabs'});
   const host = el('div',{class:'fh-live-editor','aria-label':'Редактор кода'});
@@ -75,7 +79,8 @@ function createScreen(hub, project, target) {
   const documents = new Map();
   const folders = new Map();
   const expanded = new Set(['']);
-  let active, room, repo, editor, markers, Y, monaco, runtime;
+  let active, room, repo, editor, markers, Y, monaco, runtime, assistant;
+  let assistantOpen=false;
   let alive = true;
   let busy = false;
   let connected = false;
@@ -199,6 +204,29 @@ function createScreen(hub, project, target) {
     editor.addCommand(key | monaco.KeyCode.KeyZ,() => { if (writable) active?.undo.undo(); });
     editor.addCommand(key | shift | monaco.KeyCode.KeyZ,() => { if (writable) active?.undo.redo(); });
     editor.onDidChangeCursorPosition(updateStatus);
+    assistant=intelligencePanel(hub,{
+      project,task:()=>selectedTask,scope:()=>({repository:repo?.id,session:room?.id}),
+      extra:()=>{
+        const selection=editor.getSelection();
+        return [
+          {kind:'github',label:'Исходная версия GitHub',text:`${repo.name} · ${room.branch} · ${room.base_sha}`},
+          ...[...documents.values()].filter((item)=>!item.row.deleted&&safeContextPath(item.row.path)).slice(0,12)
+            .map((item)=>({kind:'draft',label:item.row.path,path:item.row.path,revision:!item.flight&&!item.pending.length?item.version:null,text:item.text.toString().slice(0,16000)})),
+          active&&safeContextPath(active.row.path)&&selection&&!selection.isEmpty()?
+            {kind:'selection',label:'Выделенный фрагмент · '+active.row.path,path:active.row.path,text:active.model.getValueInRange(selection)}:null,
+        ].filter(Boolean);
+      },
+      documents:()=>[...documents.values()].filter((item)=>!item.flight&&!item.pending.length&&!item.row.deleted)
+        .map((item)=>({document:item.row.id,version:item.version,path:item.row.path})),
+      onApply:async(apply)=>{
+        await tick();
+        if(!writable||!connected||[...documents.values()].some((item)=>item.flight||item.pending.length))
+          throw new Error('Для применения дождитесь синхронизации черновика и проверьте доступ на запись');
+        const result=await apply();
+        if(result?.snapshot)await tick();
+        return result;
+      },
+    });
     runtime=runtimeView(hub,{project,repository:repo,room,root,markers:()=>monaco.editor.getModelMarkers({})
       .slice(0,200).map((mark)=>({text:mark.message,source:String(mark.source||'Monaco'),
         level:mark.severity===monaco.MarkerSeverity.Error?'error':mark.severity===monaco.MarkerSeverity.Warning?'warn':'info',
@@ -207,7 +235,11 @@ function createScreen(hub, project, target) {
       await open(path);
       if(active?.row.path===path)editor.revealLineInCenter(line);
       if(active?.row.path===path)editor.setPosition({lineNumber:line,column:1});
-    },task:()=>selectedTask,chat:(target)=>connectLiveComms(hub,projectId,room.id,target)});
+    },task:()=>selectedTask,intelligence:(text)=>{
+      assistantOpen=true;
+      rightHidden=false;hidden(right,false);grid.classList.remove('no-right');showRight();showHeader();
+      assistant.openDiagnostic(text);
+    },chat:(target)=>connectLiveComms(hub,projectId,room.id,target)});
     root.insertBefore(runtime.dock,status);
     showHeader();
     showTabs();
@@ -245,6 +277,11 @@ function createScreen(hub, project, target) {
       }),button('Полный экран',()=>{root.classList.toggle('fullscreen'); editor?.layout();})));
     replace(header,el('strong',null,project.title),badge(repo.name),badge(room.branch),muted(room.base_sha.slice(0,8)),
       button('Сохранить',() => void tick()),button('Изменения',handle(changesDialog)),writable && repo.canPush && button('Создать коммит',handle(changesDialog),true),
+      button(assistantOpen?'Скрыть ассистента':'ИИ-ассистент',()=>{
+        assistantOpen=!assistantOpen;
+        if(assistantOpen){rightHidden=false;hidden(right,false);grid.classList.remove('no-right');assistant.refresh();}
+        showRight();showHeader();
+      }),
       button('Звонок Live',handle(()=>connectLiveComms(hub,projectId,room.id,chat,true))),
       button(chat.hidden?'Чат Live':'Скрыть чат',handle(async()=>{
         if (!chat.hidden) { chat.remove();chat.hidden=true;showHeader();return; }
@@ -557,7 +594,9 @@ function createScreen(hub, project, target) {
     });
     const task=selectedTask;
     const criteria=task?.attrs.criteria;
-    replace(right,runtime?.wrap,pane(`Участники · ${partners.length}`,simpleList(memberRows,(item)=>item,'Нет подключений')),
+    hidden(assistantHost,!assistantOpen);
+    if(assistantOpen&&assistant?.root.parentNode!==assistantHost)assistantHost.replaceChildren(assistant.root);
+    replace(rightDetails,runtime?.wrap,pane(`Участники · ${partners.length}`,simpleList(memberRows,(item)=>item,'Нет подключений')),
       active && pane('Файл',el('strong',null,active.row.path),muted(`${languageFor(active.row.path)} · ревизия ${active.version}`),
         writable && !active.row.deleted && row(button('Переместить',()=>mutatePath(active.row,false)),button('Удалить',()=>mutatePath(active.row,true))),
         /\.(md|markdown)$/i.test(active.row.path) && button('Markdown',()=>hub.dialog(active.row.path,markdown(active.text.toString()),projectId))),
@@ -585,7 +624,7 @@ function createScreen(hub, project, target) {
   async function historyDialog(session) {
     const events=await call('liveHistory',typeof session==='string'?{session}:{});
     hub.dialog('История сессии',simpleList(events,(item)=>stack(
-      row(badge(eventNames[item.action]||item.action),hub.memberName(item.member_id),muted(now(item.created_at))),
+      row(badge(item.action==='ai_patch'?'Применение правок ИИ':eventNames[item.action]||item.action),hub.memberName(item.member_id),muted(now(item.created_at))),
       item.details.path && muted(item.details.path),
       item.details.destination && muted(item.details.destination),
       item.details.commit && link(item.details.commit.slice(0,8),repo.url+'/commit/'+item.details.commit,true),
@@ -634,7 +673,11 @@ function createScreen(hub, project, target) {
           if (event.target.checked) selected.set(item.id,key);
           else selected.delete(item.id);
         }});
-        diff.replaceChildren(row(el('strong',null,result.path),el('label',null,mark,'Включить в коммит')),diffPane(result.original,result.draft));
+        diff.replaceChildren(row(el('strong',null,result.path),el('label',null,mark,'Включить в коммит'),
+          safeContextPath(result.path)&&button('Проверить с ИИ',()=>{
+            hub.closeDialog();assistantOpen=true;rightHidden=false;hidden(right,false);grid.classList.remove('no-right');
+            showRight();showHeader();assistant.openReview(result.path,result.original,result.draft);
+          })),diffPane(result.original,result.draft));
       }))), 'Нет изменений'),diff,
       writable && repo.canPush && row(title,branch,button('Подтвердить публикацию',commit,true)),resultBox),projectId);
   }
@@ -729,6 +772,7 @@ function createScreen(hub, project, target) {
   }
   function shut() {
     runtime?.dispose();runtime=null;
+    assistant?.dispose();assistant=null;assistantOpen=false;assistantHost.replaceChildren();hidden(assistantHost,true);
     room=null;
     epoch++;
     clearInterval(timer);

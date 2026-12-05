@@ -1,3 +1,4 @@
+import { intelligenceEvent, intelligenceView, resetIntelligence } from './intelligence-view.mjs';
 import { online, projectContext, roles } from './domain.mjs';
 import { ai, journal, knowledge, overview, projects, tasks, team, showTask, showPublication, showDocument, showAI, showMember } from './views.mjs';
 import { repositories, showVersions } from './repositories.mjs';
@@ -20,7 +21,7 @@ const tabs = [
   ['overview', 'Обзор', '◈', overview], ['projects', 'Проекты', '◫', projects],
   ['repositories', 'Репозитории', '⌘', repositories], ['live', 'FHub Live', '◈', liveView], ['comms','Общение','◉',commsView], ['tasks', 'Задачи', '▤', tasks],
   ['journal', 'Журнал разработки', '≡', journal], ['knowledge', 'База знаний', '▣', knowledge],
-  ['team', 'Команда', '◉', team], ['ai', 'AI-центр', '✦', ai], ['settings', 'Настройки', '⚙', settings],
+  ['team', 'Команда', '◉', team], ['ai', 'AI-центр', '✦', (hub)=>intelligenceView(hub,ai)], ['settings', 'Настройки', '⚙', settings],
 ];
 
 const header = el('header', { class: 'fh-top' });
@@ -241,7 +242,7 @@ async function refresh() {
         const oldProjects = new Set(data.entries.filter((entry) => entry.kind === 'project').map((entry) => entry.id));
         for (const entry of response.entries) if (entry.kind === 'project') oldProjects.delete(entry.id);
         const scopeChanged = oldProjects.size > 0 || own.role !== member.role;
-        if (scopeChanged) { resetGitHub(hub); resetLive(hub); }
+        if (scopeChanged) { resetGitHub(hub); resetLive(hub); resetIntelligence(hub); }
         data = response;
         member = own;
         if (restorePending) {
@@ -373,7 +374,7 @@ const hub = {
   dialog: openDialog, get dialogOpen() { return dialog.open; }, closeDialog, form, confirm,
   async command(operation, value) {
     const result = await window.fhub.command(operation, value);
-    const failure=['github','comms'].includes(operation) ? result?.[operation+'Failure'] : null;
+    const failure=['github','comms','intelligence'].includes(operation) ? result?.[operation+'Failure'] : null;
     if (failure) {
       const { message, status } = failure;
       throw Object.assign(new Error(message), { status });
@@ -431,6 +432,7 @@ function reset() {
   resetGitHub(hub);
   resetLive(hub);
   disposeComms(hub);
+  resetIntelligence(hub);
   authVersion += 1;
   member = null;
   data = empty();
@@ -488,6 +490,7 @@ if (window.fhub) {
   root.addEventListener('focusout', () => { if (renderPending) setTimeout(() => render(false), 0); });
   window.addEventListener('pagehide',()=>disposeComms(hub));
   window.fhub.subscribe((event) => {
+    if (event?.type==='intelligence') {intelligenceEvent(hub,event);return;}
     if (event?.type==='runtime') {runtimeEvent(hub,event);return;}
     if (event?.type?.startsWith('comms')) {notifyComms(hub,event);return;}
     if (event?.transfer) { transfers.get(event.transfer)?.(event); return; }

@@ -10,6 +10,7 @@ const { fileURLToPath } = require('node:url');
 const path = require('node:path');
 const { createRuntime } = require('./runtime-main.cjs');
 const { createComms } = require('./comms-main.cjs');
+const { createIntelligence } = require('./intelligence-main.cjs');
 const { makeGitHubBridge } = require('./github-main.cjs');
 const { resolveFHubConfig, serviceUrl } = require('./config.cjs');
 
@@ -83,6 +84,9 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
     query:(current,op,args)=>github(current,{...args,op},()=>current===connection,true),emit:notify});
 
 
+  const intelligence=createIntelligence({dialog,safeStorage,userDir,getWindow,getCurrent:()=>connection,emit:notify,
+    query:(current,op,args)=>github(current,{...args,op},()=>current===connection,true)});
+
   function trusted(event) {
     const window = getWindow();
     if (!window || window.isDestroyed() || event.sender !== window.webContents
@@ -107,7 +111,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
   function clear(invalidate = true) {
     if (invalidate) generation += 1;
     comms.clear({sameAccount:!invalidate});
-    if(invalidate)runtime.clear();
+    if(invalidate){runtime.clear();intelligence.clear();}
     const previous = connection;
     connection = undefined;
     if (previous) {
@@ -124,7 +128,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
     if (connection) {
       let subject;
       try { subject = JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).sub; } catch { /* Invalid tokens must not retain an old account. */ }
-      if (subject !== connection.member.id) {runtime.clear();clear(false);}
+      if (subject !== connection.member.id) {runtime.clear();intelligence.clear();clear(false);}
       else if (!config.sharedAuth && !connection.sharedAuth && connection.token === token && (await connection.client.auth.getSession()).data.session) return connection.member;
     }
 
@@ -394,15 +398,16 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
   });
 
   ipcMain.handle('fhub:command', async (event, operation, value) => {
-    if (!trusted(event) || (!['github','comms','runtime'].includes(operation) && !Object.hasOwn(handlers, operation)) || !connection) throw new Error('Нет доступа к FHub');
+    if (!trusted(event) || (!['github','comms','runtime','intelligence'].includes(operation) && !Object.hasOwn(handlers, operation)) || !connection) throw new Error('Нет доступа к FHub');
     const current = connection;
     let output;
     try {
       if (operation==='runtime') output=await runtime.handle(current,value);
+      else if (operation==='intelligence') return await intelligence.handle(current,value);
       else if (operation==='comms') output=await comms.handle(current,value,event.senderFrame,()=>connection===current);
       else output = operation === 'github' ? await github(current, value, () => current === connection) : await handlers[operation](current.client, value);
     } catch (error) {
-      if (current === connection && ['github','comms'].includes(operation) && Number.isInteger(error?.status)) {
+      if (current === connection && (['github','comms'].includes(operation) && Number.isInteger(error?.status) || operation==='intelligence')) {
         return { [operation+'Failure']: { status: error.status, message: error.message } };
       }
       throw error;
