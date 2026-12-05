@@ -72,6 +72,7 @@ jobs:
           psql "$DB_URL" -f tests/fhub-access.sql
           node tests/fhub-services.cjs
           node tests/fhub-live-services.cjs
+          node tests/fhub-comms-services.cjs
       - name: Show local service diagnostics
         if: failure()
         run: |

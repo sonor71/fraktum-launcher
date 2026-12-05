@@ -9,7 +9,7 @@ const roomId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const limit = 10 * 1024 * 1024;
 const mediaKinds = new Set(['microphone','camera']);
 const rpcOps = new Set(['list','status','search','create','members','history','files','mark','typing','manage','invite',
-  'exclude','leave','send','edit','delete','react','pin','start','join','decline','leaveCall','callState','signal']);
+  'exclude','leave','inviteCall','send','edit','delete','react','pin','start','join','decline','leaveCall','callState','signal']);
 
 function data(result) {
   if (result.error) {
@@ -85,17 +85,24 @@ function createComms({ dialog, getWindow, launcherFile, desktopCapturer, Notific
     const window=getWindow();
     const kind=payload.reason;
     if (!window || window.isDestroyed() || window.isFocused() || !Notification.isSupported()
-      || !['direct','message','call','invite','mention'].includes(kind)) return;
-    if (kind==='message') return;
+      || !['direct','message','call','callInvite','invite','mention'].includes(kind)) return;
     const key=payload.room_id+':'+payload.updated_at;
     if (notified.has(key)) return;
     notified.add(key);
     if (notified.size>120) notified.delete(notified.values().next().value);
-    void call(session,'list').then((current)=>{
+    void call(session,'list').then(async (current)=>{
       if (!isCurrent() || getWindow()?.isDestroyed() || getWindow()?.isFocused() || current.status?.status==='dnd') return;
       const room=current.rooms.find((item)=>item.id===payload.room_id);
-      if (!room || room.mode==='muted' || (room.mode==='mentions' && !['mention','call'].includes(kind))) return;
-      const body={direct:'Новое личное сообщение',call:'Входящий звонок',invite:'Приглашение в группу',mention:'Вас упомянули'}[kind];
+      if (!room || room.mode==='muted' || (room.mode==='mentions' && !['mention','call','callInvite'].includes(kind))) return;
+      let body={direct:'Новое личное сообщение',message:'Новое сообщение',call:'Входящий звонок',
+        callInvite:'Приглашение в звонок',invite:'Приглашение в группу',mention:'Вас упомянули'}[kind];
+      if (!current.status?.private_notifications && current.status?.private_notifications!==undefined &&
+        ['direct','message','mention'].includes(kind)) {
+        const messages=await call(session,'history',{room:room.id});
+        const latest=messages.at(-1);
+        if (latest?.author===payload.author && latest.text) body=latest.text.slice(0,110);
+      }
+      if (!isCurrent() || getWindow()?.isDestroyed() || getWindow()?.isFocused()) return;
       const notification=new Notification({title:'FHub',body,silent:Boolean(current.status?.quiet)});
       notification.on('click',()=>getWindow()?.show());
       notification.show();

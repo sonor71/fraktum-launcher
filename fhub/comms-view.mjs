@@ -145,7 +145,7 @@ class Communication {
     const categories=Object.entries(names).map(([kind,title])=>{
       const choices=this.rooms.filter((item)=>item.kind===kind);
       if(!choices.length)return null;
-      return stack(el('h3',null,title),...choices.map((item)=>button(row(this.roomName(item),
+      return stack(el('h3',null,title),...choices.map((item)=>button(row(item.kind==='group' && item.icon,this.roomName(item),
         item.unread>0&&badge(item.unread,'online')),()=>this.run(()=>this.choose(item)),false,
       {class:'fh-comms-room'+(this.room?.id===item.id?' active':'')})));
     }).filter(Boolean);
@@ -368,7 +368,8 @@ class Communication {
     if(writing.length&&!this.transfer)this.notice.textContent=writing.join(', ')+' печатает…';
     else if(this.notice.textContent.endsWith('печатает…'))this.notice.textContent='';
     this.right.replaceChildren(pane('Участники',simpleList(people,(member)=>row(member.name,
-      badge(member.status==='dnd'?'Не беспокоить':member.status==='away'?'Отошёл':
+      button('@',()=>{this.input.value+=`@${member.name} `;this.input.focus();},false,{'aria-label':'Упомянуть '+member.name}),
+      badge(member.in_call?'На звонке':member.status==='dnd'?'Не беспокоить':member.status==='away'?'Отошёл':
         Date.now()-Date.parse(member.last_seen)<120000?'Онлайн':'Не в сети')))),
     pane('Материалы',row(button('Закреплённые',()=>this.run(async()=>{
       const list=await comms(this.hub,'history',{room:room.id,pinned:true});
@@ -423,13 +424,15 @@ class Communication {
     const kind=select([['group','Группа'],...(manager?[['channel','Текстовый канал'],['voice','Голосовой канал']]:[])],'group');
     const title=field('',{required:true,maxLength:100});
     const description=area('',{maxLength:500});
+    const icon=select(['◆','💬','🛠','🎨','🎮','📚'].map((value)=>[value,value]),'◆');
+    const iconField=label('Аватар группы',icon);
     const project=select(this.hub.projects().map((entry)=>[entry.id,entry.title]),this.hub.projectId||this.hub.projects()[0]?.id);
     const chooseProject=label('Проект',project);
     chooseProject.hidden=true;
-    kind.addEventListener('change',()=>{chooseProject.hidden=kind.value==='group';});
+    kind.addEventListener('change',()=>{chooseProject.hidden=kind.value==='group';iconField.hidden=kind.value!=='group';});
     this.hub.form('Создать переписку',el('form',{class:'fh-form'},button('Личная переписка',()=>this.staff()),
-      label('Тип',kind),label('Название',title),label('Описание',description),chooseProject),async()=>{
-      const room=await comms(this.hub,'create',{kind:kind.value,title:title.value,description:description.value,
+      label('Тип',kind),label('Название',title),label('Описание',description),iconField,chooseProject),async()=>{
+      const room=await comms(this.hub,'create',{kind:kind.value,title:title.value,description:description.value,icon:icon.value,
         project:kind.value==='group'?undefined:project.value});
       await this.sync();await this.choose(room);
     },'Создать');

@@ -3,6 +3,7 @@ create table public.fhub_comms_rooms (
   kind text not null check (kind in ('dm','group','channel','voice','live')),
   title text not null check (length(title) between 1 and 100),
   description text not null default '' check (length(description)<=500),
+  icon text not null default '◆' check (icon in ('◆','💬','🛠','🎨','🎮','📚')),
   project_id uuid references public.fhub_entries(id),
   live_id uuid unique references public.fhub_live_sessions(id),
   direct_key text unique,
@@ -237,7 +238,7 @@ begin
   if op='list' then
     return jsonb_build_object(
       'rooms',(select coalesce(jsonb_agg(to_jsonb(t)),'[]') from (
-        select r.id,r.kind,r.title,r.description,r.project_id,r.live_id,r.owner_id,r.position,
+        select r.id,r.kind,r.title,r.description,r.project_id,r.live_id,r.owner_id,r.position,r.icon,
         case when r.kind='dm' then (select m.member_id from public.fhub_comms_members m where m.room_id=r.id and m.member_id<>me limit 1) end as peer,
         coalesce(rd.mode,'all') as mode,
         (select count(*) from (select 1 from public.fhub_comms_messages m where m.room_id=r.id and m.seq>coalesce(rd.seen,0)
@@ -246,7 +247,9 @@ begin
         where fhub_private.comms_access(r.id,me) order by r.position,r.created_at desc limit 200
       ) t),
       'incoming',(select coalesce(jsonb_agg(to_jsonb(t)),'[]') from (
-        select c.id,c.room_id,c.creator,c.started_at from public.fhub_comms_calls c
+        select c.id,c.room_id,c.creator,c.started_at,
+        exists(select 1 from public.fhub_comms_wake w where w.room_id=c.room_id and w.recipient=me and w.reason='callInvite' and w.updated_at>=c.started_at) as invited
+        from public.fhub_comms_calls c
         where c.ended_at is null and c.creator<>me and fhub_private.comms_access(c.room_id,me)
         and not exists (select 1 from public.fhub_comms_declined d where d.call_id=c.id and d.member_id=me)
         and exists(select 1 from public.fhub_comms_call_members cm where cm.call_id=c.id and cm.heartbeat>now()-interval '18 seconds')
@@ -283,8 +286,8 @@ begin
         on conflict(direct_key) do update set direct_key=excluded.direct_key returning * into rec;
       insert into public.fhub_comms_members values(rec.id,me,false),(rec.id,actor,false) on conflict do nothing;
     elsif room_kind='group' then
-      insert into public.fhub_comms_rooms(kind,title,description,owner_id)
-        values('group',name_value,coalesce(a->>'description',''),me) returning * into rec;
+      insert into public.fhub_comms_rooms(kind,title,description,owner_id,icon)
+        values('group',name_value,coalesce(a->>'description',''),me,coalesce(a->>'icon','◆')) returning * into rec;
       insert into public.fhub_comms_members values(rec.id,me,true);
     elsif room_kind in ('channel','voice') then
       if pid is null or role_name not in ('owner','admin') or not fhub_private.can_write(pid)
@@ -312,6 +315,8 @@ begin
       select m.id,m.name,m.last_seen,coalesce(p.status,'online') as status,
         (p.typing_room=rid and p.typing_at>now()-interval '6 seconds') as typing,
         (rd.seen) as last_read,
+        exists(select 1 from public.fhub_comms_call_members cm join public.fhub_comms_calls c on c.id=cm.call_id
+          where c.room_id=rid and c.ended_at is null and cm.member_id=m.id and cm.heartbeat>now()-interval '18 seconds') as in_call,
         exists(select 1 from public.fhub_comms_members cm where cm.room_id=rid and cm.member_id=m.id and cm.admin) as admin
       from public.fhub_members m left join public.fhub_comms_presence p on p.member_id=m.id
         left join public.fhub_comms_reads rd on rd.room_id=rid and rd.member_id=m.id
@@ -353,7 +358,7 @@ begin
   if op='manage' then
     if not admin_room or rec.kind not in ('group','channel','voice') then raise sqlstate 'PT403' using message='Требуются права управления'; end if;
     update public.fhub_comms_rooms set title=coalesce(nullif(btrim(a->>'title'),''),title),
-      description=coalesce(a->>'description',description),position=coalesce((a->>'position')::int,position),
+      description=coalesce(a->>'description',description),icon=coalesce(a->>'icon',icon),position=coalesce((a->>'position')::int,position),
       archived=coalesce((a->>'archived')::boolean,archived) where id=rid;
     perform fhub_private.comms_ping(rid,'room',me);
     return '{}'::jsonb;
@@ -417,7 +422,12 @@ begin
     if cardinality(file_ids)>5 or (txt='' and ref_id is null and cardinality(file_ids)=0)
       then raise sqlstate 'PT400' using message='Введите текст или добавьте вложение'; end if;
     insert into public.fhub_comms_messages(id,room_id,author,text,reply,reference)
-      values(mid,rid,me,txt,(a->>'reply')::uuid,ref_id) returning * into message_row;
+      values(mid,rid,me,txt,(a->>'reply')::uuid,ref_id) on conflict(id) do nothing returning * into message_row;
+    if not found then
+      select * into message_row from public.fhub_comms_messages where id=mid;
+      if message_row.author<>me or message_row.room_id<>rid then raise sqlstate 'PT409' using message='Конфликт идентификатора сообщения'; end if;
+      return jsonb_build_object('id',mid,'seq',message_row.seq);
+    end if;
     update public.fhub_comms_attachments f set message_id=mid where f.id=any(file_ids) and f.room_id=rid and f.author=me and f.message_id is null
       and exists(select 1 from storage.objects o where o.bucket_id='fhub-comms' and o.name=rid::text||'/'||me::text||'/'||f.id::text
         and o.metadata->>'size'=f.bytes::text);
@@ -461,7 +471,7 @@ begin
     end if;
     cid:=call_row.id;
   end if;
-  if op in ('start','join','decline','leaveCall','callState','signal','media') then
+  if op in ('start','join','decline','leaveCall','callState','signal','media','inviteCall') then
     select * into call_row from public.fhub_comms_calls where id=cid and room_id=rid and ended_at is null for update;
     if not found then raise sqlstate 'PT410' using message='Звонок завершён'; end if;
     if op='decline' then
@@ -483,6 +493,13 @@ begin
     select * into seat from public.fhub_comms_call_members where call_id=cid and member_id=me and device=device_id;
     if not found or seat.heartbeat<now()-interval '18 seconds' then raise sqlstate 'PT410' using message='Подключение к звонку истекло'; end if;
     if op='media' then return '{}'::jsonb; end if;
+    if op='inviteCall' then
+      perform fhub_private.comms_limit(me,'callInvite',12);
+      if actor is null or actor=me or not fhub_private.comms_access(rid,actor) then raise sqlstate 'PT403' using message='У сотрудника нет доступа к звонку'; end if;
+      delete from public.fhub_comms_declined where call_id=cid and member_id=actor;
+      perform fhub_private.comms_ping(rid,'callInvite',me,actor);
+      return '{}'::jsonb;
+    end if;
     if op='leaveCall' then
       delete from public.fhub_comms_call_members where call_id=cid and member_id=me and device=device_id;
       insert into public.fhub_comms_declined values(cid,me) on conflict do nothing;

@@ -71,7 +71,7 @@ export class CallController {
   offerIncoming(calls,rooms,settings) {
     this.rooms=rooms;
     const visible=calls.filter((item)=>item.id!==this.active?.id &&
-      rooms.some((room)=>room.id===item.room_id && room.kind!=='voice' && room.mode!=='muted'));
+      rooms.some((room)=>room.id===item.room_id && (room.kind!=='voice'||item.invited) && room.mode!=='muted'));
     this.incoming.replaceChildren(...visible.slice(0,3).map((call)=>{
       const room=rooms.find((item)=>item.id===call.room_id);
       return row(el('strong',null,'Входящий звонок'),muted(this.hub.memberName(call.creator)),
@@ -251,6 +251,20 @@ export class CallController {
     this.updateTiles();this.renderControls();this.tick();
   }
 
+  async invite() {
+    const {room}=this.args();
+    const members=await comms(this.hub,'members',{room});
+    if (room!==this.active?.room_id) return;
+    const available=members.filter((item)=>item.id!==this.hub.member.id && !this.peers.some((peer)=>peer.member_id===item.id));
+    const pick=select(available.map((item)=>[item.id,item.name]),available[0]?.id);
+    this.panel.querySelector('.fh-call-picker')?.remove();
+    this.panel.append(el('div',{class:'fh-call-picker'},stack(el('h3',null,'Пригласить в звонок'),
+      available.length ? label('Сотрудник',pick) : muted('Все доступные сотрудники уже подключились.'),row(
+        available.length>0&&button('Пригласить',()=>this.run(async()=>{
+          await comms(this.hub,'inviteCall',{...this.args(),member:pick.value});this.panel.querySelector('.fh-call-picker')?.remove();
+        }),true),button('Закрыть',()=>this.panel.querySelector('.fh-call-picker')?.remove())))));
+  }
+
   async settings() {
     const devices=await navigator.mediaDevices.enumerateDevices();
     const picker=(filter,value,change)=>select([['','По умолчанию'],...devices.filter((entry)=>entry.kind===filter && entry.deviceId)
@@ -368,7 +382,7 @@ export class CallController {
     this.actions.replaceChildren(...controls,button(flags.camera?'Выключить камеру':'Включить камеру',()=>this.run(()=>this.camera())),
       button(flags.screen?'Сменить источник':'Показать экран',()=>this.run(()=>this.chooseScreen())),
       ...[flags.screen && button('Остановить демонстрацию',()=>this.run(()=>this.stopCapture('screen')),true)].filter(Boolean),
-      button('Устройства',()=>this.run(()=>this.settings())),button('Завершить звонок',()=>this.stop(true),true));
+      button('Пригласить',()=>this.run(()=>this.invite())),button('Устройства',()=>this.run(()=>this.settings())),button('Завершить звонок',()=>this.stop(true),true));
     this.miniClock=el('span',null);
     this.miniBar.replaceChildren(el('strong',null,flags.screen?'● Экран передаётся':'Звонок FHub'),this.miniClock,
       button('Микрофон',()=>this.run(()=>this.mic()),false,{'aria-pressed':String(flags.mic)}),
