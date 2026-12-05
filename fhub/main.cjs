@@ -381,7 +381,15 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
   ipcMain.handle('fhub:command', async (event, operation, value) => {
     if (!trusted(event) || (operation !== 'github' && !Object.hasOwn(handlers, operation)) || !connection) throw new Error('Нет доступа к FHub');
     const current = connection;
-    const output = operation === 'github' ? await github(current, value, () => current === connection) : await handlers[operation](current.client, value);
+    let output;
+    try {
+      output = operation === 'github' ? await github(current, value, () => current === connection) : await handlers[operation](current.client, value);
+    } catch (error) {
+      if (current === connection && operation === 'github' && Number.isInteger(error?.status)) {
+        return { githubFailure: { status: error.status, message: error.message } };
+      }
+      throw error;
+    }
     if (current !== connection) throw new Error('Сеанс FHub завершён');
     return output;
   });

@@ -451,7 +451,7 @@ export function githubWorkspace(hub) {
     } catch (error) {
       if (!gate(ticket)) return;
       const failure = notice(error);
-      if (/доступ|истёк|подключите/i.test(failure)) {
+      if ([401, 403, 404].includes(error.status)) {
         clearContent();
         message = failure;
         active = null;

@@ -86,7 +86,7 @@ function makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, file
     const saved = await authorize(session, key);
     if (!saved) {
       if (input.op === 'account') return { connected: false, persistent: secure() };
-      throw new Error('Подключите GitHub-аккаунт');
+      throw Object.assign(new Error('Подключите GitHub-аккаунт'), { status: 401 });
     }
     try { return await invoke(session, { ...input, token: saved.token, receipt: saved.receipt }); }
     catch (error) {

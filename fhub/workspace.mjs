@@ -368,7 +368,14 @@ const hub = {
     route[1]?.(hub, record);
   },
   dialog: openDialog, closeDialog, form, confirm,
-  command: (operation, value) => window.fhub.command(operation, value),
+  async command(operation, value) {
+    const result = await window.fhub.command(operation, value);
+    if (operation === 'github' && result?.githubFailure) {
+      const { message, status } = result.githubFailure;
+      throw Object.assign(new Error(message), { status });
+    }
+    return result;
+  },
   async save(entry) {
     const saved = await hub.command('save', entry);
     mutations += 1;
