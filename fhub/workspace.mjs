@@ -3,6 +3,7 @@ import { ai, journal, knowledge, overview, projects, tasks, team, showTask, show
 import { repositories, showVersions } from './repositories.mjs';
 import { notificationDialog, searchDialog, redactContext } from './collaboration.mjs';
 import { commsView, startComms, disposeComms, notifyComms } from './comms-view.mjs';
+import { runtimeEvent } from './runtime-view.mjs';
 import { liveView, resetLive } from './live-view.mjs';
 import { resetGitHub } from './github-view.mjs';
 import { restoreNavigation, saveNavigation, workspaceError as errorText } from './preferences.mjs';
@@ -487,6 +488,7 @@ if (window.fhub) {
   root.addEventListener('focusout', () => { if (renderPending) setTimeout(() => render(false), 0); });
   window.addEventListener('pagehide',()=>disposeComms(hub));
   window.fhub.subscribe((event) => {
+    if (event?.type==='runtime') {runtimeEvent(hub,event);return;}
     if (event?.type?.startsWith('comms')) {notifyComms(hub,event);return;}
     if (event?.transfer) { transfers.get(event.transfer)?.(event); return; }
     if (event === 'denied') reset();

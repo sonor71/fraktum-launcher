@@ -9,6 +9,7 @@ const mutations = new Set(['createBranch','createPull','livePublish']);
 const live = new Set(['liveList','liveCreate','liveJoin','liveLeave','liveEnd','liveInvite','liveTree','liveSearch','liveSearchText',
   'liveOpen','liveAdd','liveMove','liveRemove','livePoll','liveAppend','liveHistory','liveSnapshot','liveSnapshotRead',
   'liveDiff','livePatch','livePublish']);
+const runtimeReads=new Set(['liveRuntimeTree','liveRuntimeBlobs','liveRuntimeState','liveRuntimeDraft','liveRuntimeSnapshots']);
 const remote = new Set(['account','installations','discover','linked','bind','repo','setPrimary','unbind','head','tree','search','file',
   'branches','history','commit','compare','pulls','pull','sync','taskLinks','relatedTasks','linkTask','unlinkTask','journal','createBranch','createPull']);
 const repositoryId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -128,7 +129,7 @@ function makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, file
     return selected;
   }
 
-  return async (session, input, isCurrent) => {
+  return async (session, input, isCurrent, internal=false) => {
     if (!input || typeof input !== 'object' || Array.isArray(input) || JSON.stringify(input).length > (input.op === 'liveAppend' || input.op === 'liveOutboxPut' ? 360000 : 16000)) throw new Error('Некорректный запрос GitHub');
     const key = keyOf(session);
     const { op } = input;
@@ -198,7 +199,7 @@ function makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, file
       } else await fs.rm(statePath(key,name),{force:true});
       return { persistent:true };
     }
-    if (!remote.has(op) && !live.has(op)) throw new Error('Неизвестная операция GitHub');
+    if (!remote.has(op) && !live.has(op) && !(internal && runtimeReads.has(op))) throw new Error('Неизвестная операция GitHub');
     // Credentials and consent come from this process, never from renderer input.
     const { token: _token, receipt: _receipt, confirm: _confirm, ...args } = input;
     if (mutations.has(op)) {

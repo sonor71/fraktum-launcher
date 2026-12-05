@@ -47,7 +47,8 @@ async function github(target,options) {
     Response.json({id:42,full_name:'studio/live',private:true,default_branch:'main',permissions:{push:true}});
   if (route==='/git/ref/heads/main') return Response.json({object:{sha:remoteHead}});
   if (route==='/git/commits/'+base) return Response.json({tree:{sha:tree}});
-  if (route==='/git/trees/'+tree) return Response.json({tree:[{type:'blob',mode:'100644',path:'a.js'}]});
+  if (route==='/git/trees/'+tree) return Response.json({tree:[{type:'blob',mode:'100644',path:'a.js',sha:base,size:original.length}]});
+  if (route==='/git/blobs/'+base) return Response.json({size:original.length,encoding:'base64',content:Buffer.from(original).toString('base64')});
   if (route==='/git/trees') return Response.json({sha:tree});
   if (route==='/git/commits') return Response.json({sha:pushed});
   if (route==='/git/refs') {
@@ -178,6 +179,14 @@ async function run() {
     const snapshot=await send(owner,'liveSnapshot');
     assert.equal((await send(two,'liveSnapshotRead',{snapshot:snapshot.id,document})).text,reopened.text.toString());
     const diff=await send(observer,'liveDiff',{document});
+    const runtimeTree=await send(observer,'liveRuntimeTree');
+    assert.equal(runtimeTree.files[0].path,'a.js');
+    assert.equal(Buffer.from((await send(observer,'liveRuntimeBlobs',{items:runtimeTree.files}))[0].content,'base64').toString(),original);
+    await send(observer,'liveRuntimeBlobs',{items:[{path:'.env',sha:base}]},404);
+    const runtimeState=await send(observer,'liveRuntimeState');
+    const runtimeDoc=runtimeState.changes.find((item)=>item.path==='a.js');
+    assert.equal((await send(observer,'liveRuntimeDraft',{items:[runtimeDoc]}))[0].text,reopened.text.toString());
+    await send(observer,'liveRuntimeDraft',{items:[{...runtimeDoc,version:runtimeDoc.version-1}]},409);
     assert.equal(diff.original,original);
     assert.equal(diff.draft,reopened.text.toString());
     await send(observer,'liveAppend',{document,batch:randomUUID(),payload:delayed},403);
@@ -194,6 +203,7 @@ async function run() {
     await send(two,'livePoll',{client:two.client,docs:[]},404);
     result(await owner.auth.rpc('fhub_set_project_member',{target_project:project.id,target_member:one.id,granted:false}));
     await send(one,'livePoll',{client:one.client,docs:[]},403);
+    await send(one,'liveRuntimeState',{},403);
     await send(owner,'liveEnd');
     assert((await send(owner,'liveHistory')).some((event)=>event.action==='ended'));
     undo.destroy();
