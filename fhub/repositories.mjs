@@ -1,3 +1,4 @@
+import { githubWorkspace } from './github-view.mjs';
 import { date } from './domain.mjs';
 import { editEntry } from './editors.mjs';
 import { area, badge, button, el, field, label, githubActions, muted, pane, row, simpleList, stack } from './ui.mjs';
@@ -88,6 +89,18 @@ function uploadForm(hub, project, folder) {
 }
 
 export function repositories(hub) {
+  const filter = hub.filters.repositories;
+  const source = filter.source || 'github';
+  function change(target) {
+    filter.source = target;
+    hub.render();
+  }
+  return stack(row(button('GitHub', () => change('github'), source === 'github', { 'aria-pressed': String(source === 'github') }),
+    button('Хранилище FHub', () => change('storage'), source === 'storage', { 'aria-pressed': String(source === 'storage') })),
+  source === 'github' ? githubWorkspace(hub) : storageRepositories(hub));
+}
+
+function storageRepositories(hub) {
   const project = hub.project(hub.projectId);
   if (!project) {
     return stack(el('h2', null, 'Репозитории'), pane('Репозитории проектов',

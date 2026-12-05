@@ -5,6 +5,7 @@ import {
 import { editEntry, editMember, showHistory } from './editors.mjs';
 import { area, badge, button, el, field, label, link, markdown, meter, muted, pane, row, select, simpleList, stack } from './ui.mjs';
 
+import { githubJournal, githubTaskPane } from './github-view.mjs';
 import { codexDialog, saveCodexResult, mentionPicker } from './collaboration.mjs';
 
 const newest = (items) => [...items].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
@@ -121,7 +122,7 @@ export function showTask(hub, entry) {
       attrs.model && badge(attrs.model), attrs.prompt && el('pre', null, attrs.prompt),
       attrs.prompt && button('Копировать промт', () => hub.copy(attrs.prompt)),
       simpleList(linkedPrompts, (item) => entryButton(item, () => showAI(hub, item)), 'Нет связанных материалов')),
-    attachments(hub, entry), discussion(hub, entry),
+    attachments(hub, entry), discussion(hub, entry), githubTaskPane(hub, entry),
     row(button('История', () => showHistory(hub, entry)),
       button('Контекст для Codex', () => codexDialog(hub, entry)),
       writable && button('Результат Codex', () => saveCodexResult(hub, entry)),
@@ -317,10 +318,10 @@ export function journal(hub) {
   const items = [...(filter.type === 'auto' ? [] : list), ...(!filter.type || filter.type === 'auto' ? automated : [])]
     .sort((a, b) => b.when.localeCompare(a.when));
   return stack(heading('Журнал разработки', writable && button('Новая публикация', () => editEntry(hub, 'journal'), true)),
-    row(select(withAll('Все публикации', [...types, ['auto', 'Автоматические события']]), filter.type, {
+    row(select(withAll('Все публикации', [...types, ['auto', 'Автоматические события'], ['github', 'GitHub']]), filter.type, {
       'aria-label': 'Тип публикации', onchange: (event) => { filter.type = event.target.value; hub.render(); },
     })),
-    items.length ? items.map(({ entry, event }) => entry ? pane(entry.title,
+    filter.type === 'github' ? githubJournal(hub) : items.length ? items.map(({ entry, event }) => entry ? pane(entry.title,
       row(badge(publicationTypes[entry.attrs.type]), hub.project(entry.project_id)?.title, entry.attrs.version && badge(entry.attrs.version),
         hub.memberName(entry.author), date(entry.created_at)),
       text(entry.body.length > 500 ? `${entry.body.slice(0, 500)}…` : entry.body), button('Открыть публикацию', () => showPublication(hub, entry))) :

@@ -1,0 +1,54 @@
+.fh-git-root { container: github-workspace / inline-size }
+.fh-git-grid {
+  display: grid;
+  grid-template-columns: minmax(0, var(--gh-left, 200px)) minmax(160px, 1fr) minmax(0, var(--gh-right, 195px));
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+.fh-git-toolbar, .fh-git-pane {
+  background: var(--fh-surface);
+  border: 1px solid var(--fh-line);
+  border-radius: 8px;
+  min-width: 0;
+  padding: 8px;
+}
+.fh-git-pane {
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: max(360px, calc(100dvh - 200px));
+}
+.fh-git-status { flex: 1 0 100%; color: var(--fh-muted) }
+.fh-git-device { font: 600 22px Consolas, monospace; letter-spacing: .12em }
+.fh-git-children { padding-left: 9px; border-left: 1px solid var(--fh-line) }
+.fh-git-tree .fh-list > li { padding-block: 4px }
+.fh-git-controls[open] { flex: 1 0 100% }
+.fh-git-controls > .fh-stack { padding-top: 8px }
+.fh-git-code {
+  overflow: auto;
+  border: 1px solid var(--fh-line);
+  border-radius: 6px;
+  padding: 5px 0;
+  background: #0b111c;
+  white-space: pre;
+}
+.fh-git-line { display: grid; grid-template-columns: 3.2em max-content; gap: 8px; line-height: 1.55 }
+.fh-git-line .line-number { color: var(--fh-muted); text-align: right; user-select: none }
+.fh-git-line .token-comment { color: #96a7bf }
+.fh-git-line .token-string { color: #a7dfb4 }
+.fh-git-line .token-keyword { color: #91c8ff }
+.fh-git-diff span { display: block }
+.fh-git-diff .added { background: #173c2b; color: #b6f4ce }
+.fh-git-diff .removed { background: #522831; color: #ffd2d4 }
+.fh-git-image { max-width: 100%; max-height: 52vh; object-fit: contain; margin: auto }
+.fh-git-pane select { width: 100% }
+.fh-git-pane .fh-row, .fh-git-toolbar { overflow-wrap: anywhere }
+@container github-workspace (max-width: 800px) {
+  .fh-git-grid { grid-template-columns: minmax(145px, min(32%, var(--gh-left, 200px))) minmax(0, 1fr) }
+  .fh-git-grid > :last-child { grid-column: 1 / -1 }
+}
+@container github-workspace (max-width: 455px) {
+  .fh-git-grid { grid-template-columns: minmax(0, 1fr) }
+  .fh-git-pane { max-height: none }
+  .fh-git-grid > :first-child { max-height: 320px }
+}

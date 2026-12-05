@@ -2,6 +2,7 @@ import { online, projectContext, roles } from './domain.mjs';
 import { ai, journal, knowledge, overview, projects, tasks, team, showTask, showPublication, showDocument, showAI, showMember } from './views.mjs';
 import { repositories, showVersions } from './repositories.mjs';
 import { notificationDialog, searchDialog, redactContext } from './collaboration.mjs';
+import { resetGitHub } from './github-view.mjs';
 import { restoreNavigation, saveNavigation, workspaceError as errorText } from './preferences.mjs';
 import { badge, button, el, githubActions, githubRepositoryUrl, muted, pane, row, select, simpleList, stack } from './ui.mjs';
 
@@ -237,6 +238,7 @@ async function refresh() {
         const oldProjects = new Set(data.entries.filter((entry) => entry.kind === 'project').map((entry) => entry.id));
         for (const entry of response.entries) if (entry.kind === 'project') oldProjects.delete(entry.id);
         const scopeChanged = oldProjects.size > 0 || own.role !== member.role;
+        if (scopeChanged) resetGitHub(hub);
         data = response;
         member = own;
         if (restorePending) {
@@ -361,6 +363,7 @@ const hub = {
     const record = await hub.command('entry', id);
     if (!record) throw new Error('Запись удалена или доступ к ней изменился');
     closeDialog();
+    if (kind === 'file') filters.repositories.source = 'storage';
     go(route[0], record.project_id || record.id);
     route[1]?.(hub, record);
   },
@@ -414,6 +417,7 @@ function hide() {
 }
 
 function reset() {
+  resetGitHub(hub);
   authVersion += 1;
   member = null;
   data = empty();

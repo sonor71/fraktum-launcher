@@ -2,8 +2,8 @@ name: FHub checks
 
 on:
   push:
-    branches: [fhub-alpha, fhub-stability, fhub-qol]
-    paths-ignore: [FHUB_TEST_REPORT.md]
+    branches: [fhub-alpha, fhub-stability, fhub-qol, fhub-github-integration]
+    paths-ignore: [FHUB_TEST_REPORT.md, FHUB_GITHUB_TEST_REPORT.md]
 
 permissions:
   contents: read
