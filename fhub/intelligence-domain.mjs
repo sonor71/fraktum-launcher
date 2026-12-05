@@ -65,3 +65,8 @@ export function parseProposal(mode,text) {
   } catch { /* The unstructured text remains available for review. */ }
   return null;
 }
+
+export function plannedTask(project, suggestion) {
+  return {kind:'task',project_id:project,title:suggestion.title,body:suggestion.body,
+    attrs:{status:'planned',priority:'normal'}};
+}

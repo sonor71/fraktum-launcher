@@ -63,6 +63,7 @@ async function github(target,options) {
 }
 
 async function run() {
+  const { plannedTask }=await import('../fhub/intelligence-domain.mjs');
   const { makeGitHubService } = await import('../supabase/functions/fhub-github/service.mjs');
   const { applyServer, fromBase64, toBase64 }=await import('../fhub/live-document.mjs');
   const makeService=()=>makeGitHubService({admin,Y,fetcher:github,settings:{clientId:'ci-app',clientSecret:'ci-secret',sessionKey:'i'.repeat(32)},
@@ -98,6 +99,11 @@ async function run() {
       result(await owner.auth.rpc('fhub_set_member',{member_id:member.id,member_name:role,member_role:role,member_active:true}));
       result(await owner.auth.rpc('fhub_set_project_member',{target_project:project.id,target_member:member.id,granted:true}));
     }
+    const task=plannedTask(project.id,{title:'Check planned proposal',body:'Verify the expected result'});
+    const savedTask=result(await one.auth.rpc('fhub_save_entry',{entry_kind:task.kind,entry_project:task.project_id,entry_parent:null,
+      entry_title:task.title,entry_body:task.body,entry_attrs:task.attrs,entry_id:null,expected_revision:null,remove_entry:false}));
+    assert.equal(savedTask.attrs.status,'planned');
+    assert.equal(savedTask.attrs.priority,'normal');
     const memory=result(await one.auth.from('fhub_project_memory').insert({
       project_id:project.id,title:'Architecture',body:'Approved rule',category:'Design',kind:'decision',
     }).select().single());

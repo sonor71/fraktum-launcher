@@ -1,5 +1,5 @@
 import { area,badge,button,el,field,label,muted,pane,row,select,stack } from './ui.mjs';
-import { clean,context,modeInstructions,parseProposal,safeContextPath } from './intelligence-domain.mjs';
+import { clean,context,parseProposal,plannedTask,safeContextPath } from './intelligence-domain.mjs';
 
 const centers=new WeakMap(), requests=new Map(), targets=new WeakMap();
 const kinds={fact:'Проверенный факт',proposal:'Предложение',decision:'Решение команды'};
@@ -134,7 +134,7 @@ export function intelligencePanel(hub,{project,task,scope=()=>({}),extra=()=>[],
     const history=includeHistory.checked?turns.slice(-4):[];
     const captured=documents();
     const verified=materials.filter((item)=>item.kind==='draft').flatMap((material)=>{
-      const source=[...sources.values()].find((item)=>item.kind==='draft'&&item.path===material.path);
+      const source=[...sources.values()].find((item)=>item.kind==='draft'&&item.path===material.path&&item.label===material.label);
       const doc=captured.find((item)=>item.path===material.path);
       return doc&&source?.revision===doc.version?[doc]:[];
     });
@@ -188,7 +188,7 @@ export function intelligencePanel(hub,{project,task,scope=()=>({}),extra=()=>[],
   }
   function createTask(item){
     hub.confirm('Создать задачу',`Добавить «${item.title}» в проект «${project.title}»?`,async()=>{
-      await hub.save({kind:'task',project_id:project.id,title:item.title,body:item.body,attrs:{status:'planned'}});
+      await hub.save(plannedTask(project.id,item));
       status.textContent='Задача создана.';
     },project.id);
   }
