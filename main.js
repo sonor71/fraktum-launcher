@@ -8,6 +8,7 @@ const https = require('https');
 const http = require('http');
 const { URL, fileURLToPath } = require('url');
 const { spawn } = require('child_process');
+const { installGameArchive,isInside,redirectHeaders } = require('./launcher-game-files.cjs');
 const { createUpdates } = require('./launcher-updates.cjs');
 const { registerFHub } = require('./fhub/main.cjs');
 
@@ -56,13 +57,6 @@ let mainWin = null;
 const updates=createUpdates({updater:app.isPackaged?autoUpdater:null,dialog,log,getWindow:()=>mainWin,
   getWork:()=>fhub?.activity()||{},emit:(value)=>sendToRenderer('update:status',value)});
 let fhub;
-let extractZip = null;
-try {
-  extractZip = require('extract-zip');
-} catch (_e) {
-  extractZip = null;
-}
-
 const userDir = app.getPath('userData');
 const cfgFile = path.join(userDir, 'config.json');
 const savesDir = path.join(userDir, 'saves');
@@ -75,6 +69,7 @@ const CARD_GAME_ASSET_RE = /^fraktum-game-v[0-9][a-zA-Z0-9._-]*\.zip$/i;
 const cardGameDir = path.join(gamesDir, 'fraktum-card-game');
 const cardGameZip = path.join(cardGameDir, 'fraktum-game.zip');
 const cardGameExtractDir = path.join(cardGameDir, 'current');
+let cardGameInstall;
 let cardGameServer = null;
 let cardGameServerUrl = null;
 
@@ -336,7 +331,7 @@ function httpsGet(url, { headers = {}, timeoutMs = 60000 } = {}) {
       agent: downloadAgent,
       highWaterMark: 1024 * 1024,
       headers: {
-        'User-Agent': 'FraktumLauncher/1.1.7',
+        'User-Agent': 'FraktumLauncher/'+app.getVersion(),
         Accept: 'application/vnd.github+json, application/json, */*',
         ...headers,
       },
@@ -350,19 +345,20 @@ function httpsGet(url, { headers = {}, timeoutMs = 60000 } = {}) {
   });
 }
 
-async function fetchJson(url, { headers = {} } = {}) {
+async function fetchJson(url, { headers = {}, redirects = 0 } = {}) {
+  if(redirects>8||new URL(url).protocol!=='https:')throw new Error('Недопустимый редирект GitHub');
   const res = await httpsGet(url, { headers });
   if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-    return fetchJson(res.headers.location, { headers });
+    res.resume();
+    const next=new URL(res.headers.location,url).href;
+    return fetchJson(next,{headers:redirectHeaders(url,next,headers),redirects:redirects+1});
   }
   const chunks = [];
   for await (const chunk of res) chunks.push(chunk);
   const body = Buffer.concat(chunks).toString('utf8');
   if (res.statusCode !== 200) {
-    const err = new Error(`GitHub API failed: HTTP ${res.statusCode} ${body.slice(0, 300)}`);
+    const err = new Error(`GitHub API failed: HTTP ${res.statusCode}`);
     err.statusCode = res.statusCode;
-    err.body = body;
-    err.url = url;
     throw err;
   }
   return JSON.parse(body);
@@ -381,7 +377,7 @@ function downloadToFile(url, destination, { onProgress, headers = {}, redirectCo
 
     const target = new URL(url);
     const requestHeaders = {
-      'User-Agent': 'FraktumLauncher/1.1.7',
+      'User-Agent': 'FraktumLauncher/'+app.getVersion(),
       Accept: 'application/octet-stream, application/json, */*',
       ...headers,
     };
@@ -394,23 +390,12 @@ function downloadToFile(url, destination, { onProgress, headers = {}, redirectCo
     }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        const nextUrl = new URL(res.headers.location, url).toString();
-        const nextHost = new URL(nextUrl).hostname;
-        const currentHost = target.hostname;
-        const nextHeaders = { ...headers };
-
-        // GitHub private release assets usually redirect to a signed CDN URL.
-        // The signed URL already contains access data. Authorization on the CDN
-        // host can slow down or break the download on some VPN/proxy routes.
-        if (nextHost !== currentHost) {
-          delete nextHeaders.Authorization;
-          delete nextHeaders.authorization;
-          if (nextHeaders.Accept === 'application/octet-stream') delete nextHeaders.Accept;
-        }
-
+        let nextUrl;
+        try {nextUrl=new URL(res.headers.location,url).href;}
+        catch {reject(new Error('Некорректный адрес перенаправления'));return;}
         downloadToFile(nextUrl, destination, {
           onProgress,
-          headers: nextHeaders,
+          headers: redirectHeaders(url,nextUrl,headers),
           redirectCount: redirectCount + 1,
           timeoutMs,
           expectedTotal,
@@ -419,15 +404,10 @@ function downloadToFile(url, destination, { onProgress, headers = {}, redirectCo
       }
 
       if (res.statusCode !== 200) {
-        const chunks = [];
-        res.on('data', (chunk) => chunks.push(chunk));
-        res.on('end', () => {
-          const body = Buffer.concat(chunks).toString('utf8').slice(0, 300);
-          const extra = res.statusCode === 404 && /github\.com/i.test(url)
-            ? ' Для private GitHub Release нужна авторизация: проверь githubToken или используй API asset download.'
-            : '';
-          reject(new Error(`Download failed: HTTP ${res.statusCode} ${body}${extra}`));
-        });
+        res.resume();
+        const extra = res.statusCode === 404 && ['github.com','api.github.com'].includes(target.hostname)
+          ? ' Для private GitHub Release проверьте настройки доступа.' : '';
+        reject(new Error(`Download failed: HTTP ${res.statusCode}${extra}`));
         return;
       }
 
@@ -495,38 +475,10 @@ function downloadToFile(url, destination, { onProgress, headers = {}, redirectCo
     });
 
     req.on('timeout', () => {
-      req.destroy(new Error(`Download timeout: ${url}`));
+      req.destroy(new Error('Download timeout'));
     });
     req.on('error', reject);
   });
-}
-
-function runPowershell(command, args = []) {
-  return new Promise((resolve, reject) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', command, ...args], {
-      windowsHide: true,
-      stdio: 'ignore',
-    });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0) resolve(true);
-      else reject(new Error(`PowerShell failed with exit code ${code}`));
-    });
-  });
-}
-
-async function extractZipFile(zipPath, destination) {
-  fs.rmSync(destination, { recursive: true, force: true });
-  fs.mkdirSync(destination, { recursive: true });
-
-  if (extractZip) {
-    await extractZip(zipPath, { dir: destination });
-    return true;
-  }
-
-  if (!isWin) throw new Error('extract-zip is not installed and PowerShell fallback is Windows-only');
-  await runPowershell('Expand-Archive', ['-LiteralPath', zipPath, '-DestinationPath', destination, '-Force']);
-  return true;
 }
 
 async function getLatestCardGameRelease() {
@@ -537,7 +489,7 @@ async function getLatestCardGameRelease() {
   // Private GitHub release links return 404 unless the token is passed.
   if (cfg.directZipUrl) {
     const directHeaders = {};
-    if (cfg.githubToken && /github\.com/i.test(cfg.directZipUrl)) {
+    if (cfg.githubToken && ['github.com','api.github.com'].includes(new URL(cfg.directZipUrl).hostname)) {
       directHeaders.Authorization = `Bearer ${cfg.githubToken}`;
       directHeaders.Accept = 'application/octet-stream';
     }
@@ -614,7 +566,13 @@ async function getLatestCardGameRelease() {
   };
 }
 
+function recoverCardGame() {
+  const previous=cardGameExtractDir+'.previous';
+  if(!fs.existsSync(cardGameExtractDir)&&fs.existsSync(previous))fs.renameSync(previous,cardGameExtractDir);
+}
+
 function getCardGameStatusSync() {
+  if(!cardGameInstall)recoverCardGame();
   const cfg = getCfg();
   const indexFile = path.join(cardGameExtractDir, 'index.html');
   return {
@@ -665,7 +623,15 @@ async function getCardGameStatus({ checkLatest = false } = {}) {
   }
 }
 
-async function installOrUpdateCardGame({ force = false } = {}) {
+function installOrUpdateCardGame(options) {
+  if(!cardGameInstall) {
+    recoverCardGame();
+    cardGameInstall=installCardGame(options).finally(()=>{cardGameInstall=null;});
+  }
+  return cardGameInstall;
+}
+
+async function installCardGame({force=false}={}) {
   fs.mkdirSync(cardGameDir, { recursive: true });
   sendToRenderer('game:status', { state: 'checking', gameId: 'cards' });
 
@@ -705,7 +671,7 @@ async function installOrUpdateCardGame({ force = false } = {}) {
   }
 
   sendToRenderer('game:status', { state: 'extracting', gameId: 'cards', version: latest.tag });
-  await extractZipFile(cardGameZip, cardGameExtractDir);
+  await installGameArchive(cardGameZip, cardGameExtractDir);
 
   const indexFile = path.join(cardGameExtractDir, 'index.html');
   if (!fs.existsSync(indexFile)) {
@@ -741,9 +707,9 @@ function serveStaticFile(rootDir, req, res) {
     let pathname = decodeURIComponent(requestUrl.pathname || '/');
     if (pathname === '/') pathname = '/index.html';
 
-    const root = path.resolve(rootDir);
+    const root = fs.realpathSync(rootDir);
     let filePath = path.resolve(path.join(root, pathname));
-    if (!filePath.startsWith(root)) {
+    if (filePath!==root && !isInside(root,filePath)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
@@ -754,6 +720,8 @@ function serveStaticFile(rootDir, req, res) {
       filePath = path.join(root, 'index.html');
     }
 
+    filePath=fs.realpathSync(filePath);
+    if(!isInside(root,filePath)){res.writeHead(403);res.end('Forbidden');return;}
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
@@ -1004,7 +972,7 @@ function setupIpc() {
     try {
       return await installOrUpdateCardGame({ force: Boolean(force) });
     } catch (e) {
-      log.error('[Cards] install failed', e);
+      log.error('[Cards] install failed');
       sendToRenderer('game:status', { state: 'error', gameId: 'cards', error: String(e?.message || e) });
       return { ok: false, error: String(e?.message || e) };
     }
@@ -1014,7 +982,7 @@ function setupIpc() {
     try {
       return await openCardGame({ forceUpdate: Boolean(forceUpdate) });
     } catch (e) {
-      log.error('[Cards] launch failed', e);
+      log.error('[Cards] launch failed');
       sendToRenderer('game:status', { state: 'error', gameId: 'cards', error: String(e?.message || e) });
       return { ok: false, error: String(e?.message || e) };
     }

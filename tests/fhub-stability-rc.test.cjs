@@ -80,3 +80,37 @@ test('messages are recovered in order after missing more than one page',async()=
   assert.deepEqual(await run(8),{messages:records.slice(10),gap:false});
   assert.deepEqual(await run(1),{messages:records.slice(-45),gap:true});
 });
+
+
+test('card game installer preserves the current build on failure and stages a complete replacement',async(t)=>{
+  const fs=require('node:fs/promises');
+  const path=require('node:path');
+  const os=require('node:os');
+  const {installGameArchive,entryFile,isInside}=require('../launcher-game-files.cjs');
+  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'fhub-rc-game-'));
+  t.after(()=>fs.rm(directory,{recursive:true,force:true}));
+  const current=path.join(directory,'current');
+  await fs.mkdir(current);
+  await fs.writeFile(path.join(current,'index.html'),'Previously installed build');
+  const archive=path.join(directory,'game.zip');
+  const write=(fixture)=>fs.writeFile(archive,Buffer.from(fixture,'base64'));
+  await write('UEsDBBQAAAAIAEl0hV20OZ4RGQAAABcAAAANAAAAYXNzZXRzL2FwcC5qc0vOzyvOz0nVy8lP11BKy6woKS1KVdK0BgBQSwECFAMUAAAACABJdIVdtDmeERkAAAAXAAAADQAAAAAAAAAAAAAAgAEAAAAAYXNzZXRzL2FwcC5qc1BLBQYAAAAAAQABADsAAABEAAAAAAA=');
+  await assert.rejects(installGameArchive(archive,current),/index.html/);
+  assert.equal(await fs.readFile(path.join(current,'index.html'),'utf8'),'Previously installed build');
+  await write('UEsDBBQAAAAIAEl0hV0Oqm5qHAAAAB4AAAAKAAAAaW5kZXguaHRtbLMpySzJSbULLUhJLElNUUjLrCgpLUq10YcIAwBQSwMEFAAAAAgASXSFXbQ5nhEZAAAAFwAAAA0AAABhc3NldHMvYXBwLmpzS87PK87PSdXLyU/XUErLrCgpLUpV0rQGAFBLAQIUAxQAAAAIAEl0hV0Oqm5qHAAAAB4AAAAKAAAAAAAAAAAAAACAAQAAAABpbmRleC5odG1sUEsBAhQDFAAAAAgASXSFXbQ5nhEZAAAAFwAAAA0AAAAAAAAAAAAAAIABRAAAAGFzc2V0cy9hcHAuanNQSwUGAAAAAAIAAgBzAAAAiAAAAAAA');
+  await installGameArchive(archive,current);
+  assert.match(await fs.readFile(path.join(current,'index.html'),'utf8'),/Updated fixture/);
+  assert.match(await fs.readFile(path.join(current,'assets','app.js'),'utf8'),/fixture/);
+  assert.deepEqual((await fs.readdir(directory)).sort(),['current','game.zip']);
+  assert.throws(()=>entryFile({fileName:'shortcut',externalFileAttributes:0xa0000000}),/тип файла/);
+  assert(!isInside(current,path.join(directory,'current-other','index.html')));
+});
+
+test('launcher downloads only keep credential headers on same-origin redirects',()=>{
+  const {redirectHeaders}=require('../launcher-game-files.cjs');
+  const origin='https://api.github.com/repos/studio/game';
+  const headers={authorization:'mock', 'PrIvAtE-ToKeN':'mock', cookie:'mock'};
+  assert.deepEqual(redirectHeaders(origin,'https://api.github.com/another',headers),headers);
+  assert.deepEqual(redirectHeaders(origin,'https://release-assets.githubusercontent.com/file',headers),{});
+  assert.deepEqual(redirectHeaders(origin,'https://api.github.com:8443/path',headers),{});
+});

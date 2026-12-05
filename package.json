@@ -25,9 +25,9 @@
   "dependencies": {
     "@supabase/supabase-js": "2.76.1",
     "electron-log": "^4.4.8",
-    "electron-updater": "^6.6.2",
-    "extract-zip": "^2.0.1",
-    "ws": "8.18.3"
+    "electron-updater": "6.8.11",
+    "ws": "8.23.1",
+    "yauzl": "3.4.0"
   },
   "devDependencies": {
     "@xterm/addon-fit": "0.10.0",
