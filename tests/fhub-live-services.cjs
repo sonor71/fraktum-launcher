@@ -98,6 +98,18 @@ async function run() {
       result(await owner.auth.rpc('fhub_set_member',{member_id:member.id,member_name:role,member_role:role,member_active:true}));
       result(await owner.auth.rpc('fhub_set_project_member',{target_project:project.id,target_member:member.id,granted:true}));
     }
+    const memory=result(await one.auth.from('fhub_project_memory').insert({
+      project_id:project.id,title:'Architecture',body:'Approved rule',category:'Design',kind:'decision',
+    }).select().single());
+    assert.equal(memory.author,one.id);
+    assert.equal(result(await observer.auth.from('fhub_project_memory').select('id').eq('id',memory.id)).length,1);
+    assert.equal(result(await outsider.auth.from('fhub_project_memory').select('id').eq('id',memory.id)).length,0);
+    assert.equal(result(await observer.auth.from('fhub_project_memory').update({body:'Denied'}).eq('id',memory.id).select()).length,0);
+    assert.equal(result(await two.auth.from('fhub_project_memory').update({body:'New rule'})
+      .eq('id',memory.id).eq('revision',memory.revision).select('revision').single()).revision,2);
+    assert.equal(result(await one.auth.from('fhub_project_memory').update({body:'Stale update'})
+      .eq('id',memory.id).eq('revision',memory.revision).select()).length,0);
+    assert((await one.auth.rpc('fhub_intelligence_apply',{room_id:randomUUID(),actor_id:one.id,changes:[]})).error);
     const repo=result(await admin.from('fhub_github_repositories').insert({project_id:project.id,github_id:'42'}).select('id').single());
     let session;
     async function send(user,op,args={},status=200) {
@@ -199,11 +211,31 @@ async function run() {
     remoteHead=base;
     assert.equal((await send(owner,'livePublish',{...review,confirm:true})).commit,pushed);
     assert((await send(owner,'liveHistory')).some((event)=>event.action==='published'));
+    const moved=await open(owner,'moved.js');
+    const edits=[
+      {document,path:'a.js',version:diff.version,before:'Btwo',after:'verified two'},
+      {document:freshFile.id,path:'moved.js',version:moved.row.version,before:'other file',after:'verified file'},
+    ];
+    await send(outsider,'liveIntelligenceApply',{confirm:true,items:edits},403);
+    await send(observer,'liveIntelligenceApply',{confirm:true,items:edits},403);
+    await send(owner,'liveIntelligenceApply',{items:edits},403);
+    await send(owner,'liveIntelligenceApply',{confirm:true,items:[edits[0],{...edits[1],version:moved.row.version-1}]},409);
+    assert.equal((await send(owner,'liveDiff',{document})).draft,diff.draft);
+    const applied=await send(one,'liveIntelligenceApply',{confirm:true,items:edits});
+    assert.equal(applied.files,2);
+    await Promise.all([[owner,reopened],[two,documents[2]]].map(([user,doc])=>poll(user,doc)));
+    assert.equal(reopened.text.toString(),diff.draft.replace('Btwo','verified two'));
+    assert.equal(documents[2].text.toString(),reopened.text.toString());
+    assert.equal(makeDoc((await open(two,'moved.js')).data).text.toString(),'verified file');
+    assert.equal((await send(two,'liveSnapshotRead',{snapshot:applied.snapshot,document})).text,diff.draft);
+    assert((await send(owner,'liveHistory')).some((event)=>event.action==='ai_patch'));
     revoked.add('Bearer '+two.credentials.token);
     await send(two,'livePoll',{client:two.client,docs:[]},404);
     result(await owner.auth.rpc('fhub_set_project_member',{target_project:project.id,target_member:one.id,granted:false}));
     await send(one,'livePoll',{client:one.client,docs:[]},403);
     await send(one,'liveRuntimeState',{},403);
+    assert.equal(result(await one.auth.from('fhub_project_memory').select('id').eq('id',memory.id)).length,0);
+    await send(one,'liveIntelligenceApply',{confirm:true,items:edits},403);
     await send(owner,'liveEnd');
     assert((await send(owner,'liveHistory')).some((event)=>event.action==='ended'));
     undo.destroy();

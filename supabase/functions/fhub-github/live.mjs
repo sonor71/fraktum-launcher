@@ -1,3 +1,4 @@
+import { applyAi } from './ai-patch.mjs';
 import { runtimeSource } from './runtime-source.mjs';
 import { branch, checked, enc, Failure, filePath, sha, uuid } from './api.mjs';
 
@@ -186,6 +187,8 @@ export async function handleLive({ Y, admin, input, user, permissions, repo, get
   }
   if (room.ended_at && !archival) fail(410, 'Сессия завершена');
 
+  if (op==='liveIntelligenceApply') return applyAi({input,Y,room,user,permissions,admin,
+    loadDocument,deltas,read,materialize,decodeUpdate,encodeUpdate});
   if (op==='liveRuntimeSnapshots') return read(await snapshots().select('id,created_at').eq('session_id',roomID)
     .order('created_at',{ascending:false}).limit(25));
   if (op.startsWith('liveRuntime')) return runtimeSource({input,room,get,documents,snapshots,deltas,read,

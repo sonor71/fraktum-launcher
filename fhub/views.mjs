@@ -1,3 +1,4 @@
+import { forTask as intelligenceForTask } from './intelligence-view.mjs';
 import {
   aiCategories, blockers, date, documentCategories, events, online, priorities, progress, projectStatuses,
   publicationTypes, roles, stages, visibleTasks,
@@ -127,6 +128,7 @@ export function showTask(hub, entry) {
     attachments(hub, entry), discussion(hub, entry), githubTaskPane(hub, entry), liveTaskActions(hub, entry), button('Отправить в чат',()=>hub.run(()=>shareTask(hub,entry))),
     row(button('История', () => showHistory(hub, entry)),
       button('Контекст для Codex', () => codexDialog(hub, entry)),
+      button('Подготовить с ИИ',()=>intelligenceForTask(hub,entry)),
       writable && button('Результат Codex', () => saveCodexResult(hub, entry)),
       writable && button('Дублировать', () => editEntry(hub, 'task', null, {
         project: entry.project_id, title: `Копия · ${entry.title}`.slice(0, 180), body: entry.body,

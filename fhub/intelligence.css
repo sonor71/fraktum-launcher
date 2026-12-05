@@ -1,0 +1,64 @@
+.fh-intelligence {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+}
+.fh-int-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem;
+}
+.fh-int-tabs .fh-button {
+  min-height: 28px;
+  padding: .3rem .55rem;
+  font-size: .79rem;
+}
+.fh-int-tabs [aria-current] {
+  border-color: #5997c8;
+  color: #b6deff;
+}
+.fh-int-intro, .fh-int-conversation, .fh-int-materials {
+  min-width: 0;
+}
+.fh-int-conversation {
+  display: grid;
+  gap: .7rem;
+  max-height: 50vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.fh-int-conversation:empty {
+  display: none;
+}
+.fh-int-materials {
+  display: grid;
+  gap: .2rem;
+  max-height: 20rem;
+  overflow: auto;
+}
+.fh-int-materials .fh-label {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: .5rem;
+  overflow-wrap: anywhere;
+}
+.fh-int-preview, .fh-int-answer, .fh-int-before, .fh-int-after {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fh-int-preview {
+  max-height: 45vh;
+  overflow: auto;
+}
+.fh-int-before, .fh-int-after {
+  margin: 0;
+  padding: .55rem;
+  border-radius: .4rem;
+}
+.fh-int-before { background: #472634; color: #ffd2da; }
+.fh-int-after { background: #153a33; color: #d3f5e1; }
+.fh-int-after textarea { font-family: ui-monospace, monospace; }
+.fh-intelligence .fh-pane h3 { overflow-wrap: anywhere; }
+.fh-live-grid .fh-intelligence { margin-bottom: .75rem; }

@@ -2,8 +2,8 @@ name: FHub checks
 
 on:
   push:
-    branches: [fhub-alpha, fhub-stability, fhub-qol, fhub-github-integration, fhub-live, fhub-communication, fhub-runtime]
-    paths-ignore: [FHUB_TEST_REPORT.md, FHUB_GITHUB_TEST_REPORT.md, FHUB_LIVE_TEST_REPORT.md, FHUB_COMMUNICATION_TEST_REPORT.md, FHUB_RUNTIME_TEST_REPORT.md]
+    branches: [fhub-alpha, fhub-stability, fhub-qol, fhub-github-integration, fhub-live, fhub-communication, fhub-runtime, fhub-intelligence]
+    paths-ignore: [FHUB_TEST_REPORT.md, FHUB_GITHUB_TEST_REPORT.md, FHUB_LIVE_TEST_REPORT.md, FHUB_COMMUNICATION_TEST_REPORT.md, FHUB_RUNTIME_TEST_REPORT.md, FHUB_INTELLIGENCE_TEST_REPORT.md]
 
 permissions:
   contents: read
@@ -80,7 +80,7 @@ jobs:
           docker logs --tail 50 supabase_storage_fraktum-fhub
 
   runtime:
-    if: github.ref_name == 'fhub-runtime'
+    if: github.ref_name == 'fhub-runtime' || github.ref_name == 'fhub-intelligence'
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:

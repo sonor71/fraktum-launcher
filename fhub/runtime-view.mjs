@@ -9,7 +9,7 @@ const displayTime=(value)=>new Date(value).toLocaleTimeString('ru-RU');
 const onlineStates=new Set(['preparing','installing','starting','running','building','testing']);
 export function runtimeEvent(hub,data){activeViews.get(hub)?.notify(data);}
 
-export function runtimeView(hub,{project,repository,room,root,markers,openFile,task,chat}){
+export function runtimeView(hub,{project,repository,room,root,markers,openFile,task,chat,intelligence}){
   const scope={project:project.id,repository:repository.id,session:room.id};
   const call=(op,args={})=>hub.command('runtime',{...scope,...args,op});
   const configKey='fhub-runtime-prefs:'+hub.member.id;
@@ -274,7 +274,8 @@ export function runtimeView(hub,{project,repository,room,root,markers,openFile,t
       output.replaceChildren(simpleList(data.filter((item)=>matches((item.path||'')+item.text)&&(kind==='all'||item.level===kind)).slice(-160),(item)=>
         stack(row(item.at&&displayTime(item.at),badge(item.level),item.source,
           item.path&&item.line&&button(item.path+':'+item.line,run(()=>openFile(item.path.replace(/^\//,''),item.line))),
-          button('Копировать',()=>hub.copy(redactContext(item.text)))),
+          button('Копировать',()=>hub.copy(redactContext(item.text))),
+          intelligence&&['warn','error'].includes(item.level)&&button('Объяснить с ИИ',()=>intelligence([item.source,item.path,item.line,redactContext(item.text)].filter(Boolean).join(' · ')))),
         el('pre',null,item.text)),'Нет записей'));
     }
     output.scrollTop=near?output.scrollHeight:scroll;
