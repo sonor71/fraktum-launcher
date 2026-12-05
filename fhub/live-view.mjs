@@ -13,6 +13,7 @@ const pathURL = (path) => path.split('/').map(encodeURIComponent).join('/');
 const now = (date) => new Date(date).toLocaleString('ru-RU');
 const tone = (value) => [...value].reduce((hash,c) => hash+c.charCodeAt(0),0)%8;
 const hidden = (element, flag) => { element.hidden = flag; };
+const replace = (element, ...children) => element.replaceChildren(...children.filter(Boolean));
 const command = (hub, op, args = {}) => hub.command('github',{...args,op});
 
 export function resetLive(hub) {
@@ -110,7 +111,7 @@ function createScreen(hub, project, target) {
   function updateStatus() {
     const current = editor?.getPosition();
     const waiting = [...documents.values()].some((item) => item.flight || item.pending.length);
-    status.replaceChildren(
+    replace(status,
       el('span',{class:connected?'fh-live-ok':'fh-live-wait'}, connected ? 'На связи' : 'Переподключение'),
       current && el('span',null,`Стр ${current.lineNumber} · Стлб ${current.column}`),
       active && el('span',null,active.model.getLanguageId()),
@@ -127,13 +128,13 @@ function createScreen(hub, project, target) {
       if (!valid() || room) return;
       repo = currentList.find((item) => item.id===preselectFile?.repository_id) || currentList[0];
       if (!repo) {
-        lobby.replaceChildren(el('h2',null,'FHub Live'),muted('У проекта нет доступных подключённых репозиториев GitHub.'),
+        replace(lobby,el('h2',null,'FHub Live'),muted('У проекта нет доступных подключённых репозиториев GitHub.'),
           button('Перейти к репозиториям',() => hub.go('repositories',projectId)));
         return;
       }
       await drawLobby();
     } catch (error) {
-      if (valid()) lobby.replaceChildren(el('h2',null,'FHub Live'),muted(hub.errorText(error)),
+      if (valid()) replace(lobby,el('h2',null,'FHub Live'),muted(hub.errorText(error)),
         row(button('Повторить',() => void loadLobby()),button('Подключение GitHub',() => hub.go('repositories',projectId))));
     }
   }
@@ -144,11 +145,12 @@ function createScreen(hub, project, target) {
     if (!valid() || repo!==picked || room) return;
     selectedBranch = picked.primaryBranch || picked.defaultBranch;
     const branchNames = [...new Set([selectedBranch,...branches.map((item) => item.name)])];
-    const branchEntry = field(selectedBranch,{maxLength:250,required:true,list:'fh-live-branches'});
+    const branchEntry = field(selectedBranch,{maxLength:250,required:true});
+    branchEntry.setAttribute('list','fh-live-branches');
     const title = field(selectedTask?.title || '',{maxLength:120,required:true,placeholder:'Название сессии'});
     const projectSelect = select(hub.projects().map((entry) => [entry.id,entry.title]),projectId,
       {onchange:(event) => hub.go('live',event.target.value)});
-    lobby.replaceChildren(el('h2',null,'FHub Live'),row(label('Проект',projectSelect),
+    replace(lobby,el('h2',null,'FHub Live'),row(label('Проект',projectSelect),
       label('Репозиторий',select(currentList.map((item)=>[item.id,item.name]),repo.id,{onchange:handle(async (event) => {
         repo=currentList.find((item)=>item.id===event.target.value);
         await drawLobby();
@@ -228,7 +230,7 @@ function createScreen(hub, project, target) {
       }),button(rightHidden?'Показать сведения':'Свернуть сведения',() => {
         rightHidden=!rightHidden; hidden(right,rightHidden); grid.classList.toggle('no-right',rightHidden); showHeader();
       }),button('Полный экран',()=>{root.classList.toggle('fullscreen'); editor?.layout();})));
-    header.replaceChildren(el('strong',null,project.title),badge(repo.name),badge(room.branch),muted(room.base_sha.slice(0,8)),
+    replace(header,el('strong',null,project.title),badge(repo.name),badge(room.branch),muted(room.base_sha.slice(0,8)),
       button('Сохранить',() => void tick()),button('Изменения',handle(changesDialog)),writable && repo.canPush && button('Создать коммит',handle(changesDialog),true),
       manager() && button('Пригласить',invite),button('Выйти',handle(()=>leave(false))),
       manager() && button('Завершить',()=>hub.confirm('Завершить сессию','Черновики и история останутся на сервере.',()=>leave(true),projectId)),
@@ -270,20 +272,32 @@ function createScreen(hub, project, target) {
       item.type==='dir' && expanded.has(item.path) && el('div',{class:'fh-live-indent'},tree(item.path)),
       writable && item.id && item.kind==='folder' && row(button('Переместить',()=>mutatePath(item,false)),
         button('Удалить',()=>mutatePath(item,true)))), 'Папка пуста');
-    left.replaceChildren(row(el('strong',null,'Файлы'),button('Поиск',quickFind,false,{title:'Ctrl+P'})),
+    replace(left,row(el('strong',null,'Файлы'),button('Поиск',quickFind,false,{title:'Ctrl+P'})),
       writable && row(button('Файл',()=>addPath('file')),button('Папка',()=>addPath('folder'))),tree(''));
   }
 
   function quickFind() {
     const query=field('',{type:'search',placeholder:'Имя файла или текст'});
-    const output=stack(muted('По имени ищет в GitHub и черновиках. По содержимому — в открытых вкладках.'));
+    const output=stack(muted('Поиск по имени охватывает GitHub и черновики. По содержимому проверяется выбранная папка.'));
+    const folder=field(active ? parent(active.row.path) : '',{maxLength:512,placeholder:'Папка от корня'});
     const content=field('',{type:'checkbox'});
     const find=handle(async () => {
       const term=query.value.trim();
       if (term.length<2) { output.replaceChildren(muted('Введите минимум два символа')); return; }
       const result=new Map();
+      let truncated=false;
       if (content.checked) {
-        for (const doc of documents.values()) if (doc.text.toString().toLowerCase().includes(term.toLowerCase())) result.set(doc.row.path,doc.row);
+        const {items,limited}=await call('liveSearchText',{path:folder.value.trim(),term});
+        if (!output.isConnected) return;
+        for (const item of items) result.set(item.path,item);
+        truncated=limited;
+        const scope=folder.value.trim();
+        for (const doc of documents.values()) {
+          if (parent(doc.row.path)!==scope || secret(doc.row.path)) continue;
+          const line=doc.text.toString().split('\n').findIndex((item)=>item.toLowerCase().includes(term.toLowerCase()));
+          if (line>=0) result.set(doc.row.path,{line:line+1});
+          else result.delete(doc.row.path);
+        }
       } else {
         const {items,limited}=await call('liveSearch',{term});
         if (!output.isConnected) return;
@@ -294,10 +308,14 @@ function createScreen(hub, project, target) {
         }
         if (limited) fault='GitHub вернул неполное дерево';
       }
-      output.replaceChildren(simpleList([...result.keys()],(path)=>button(path,handle(async()=>{ hub.closeDialog(); await open(path); })), 'Файлы не найдены'));
+      output.replaceChildren(simpleList([...result],([path,item])=>button(path+(item.line?` · ${item.line}`:''),handle(async()=>{
+        hub.closeDialog();
+        await open(path);
+        if (item.line && active?.row.path===path) {editor.setPosition({lineNumber:item.line,column:1});editor.revealPositionInCenter({lineNumber:item.line,column:1});}
+      })), 'Файлы не найдены'),truncated ? muted('Проверены первые 20 текстовых файлов выбранной папки') : '');
     });
     query.addEventListener('keydown',(event)=>{if(event.key==='Enter') void find();});
-    hub.dialog('Поиск файлов',stack(row(query,el('label',null,content,'По содержимому открытых файлов'),button('Найти',find)),output),projectId);
+    hub.dialog('Поиск файлов',stack(row(query,el('label',null,content,'По содержимому'),folder,button('Найти',find)),output),projectId);
     query.focus();
   }
 
@@ -403,7 +421,7 @@ function createScreen(hub, project, target) {
     return document.storing;
   }
   function showTabs() {
-    tabs.replaceChildren(...[...documents.values()].map((item)=>
+    replace(tabs,...[...documents.values()].map((item)=>
       el('div',{class:item===active?'active':''},button((item.pending.length||item.flight?'● ':'')+leaf(item.row.path),()=>activate(item),false,{title:item.row.path}),
         button('×',()=>close(item),false,{'aria-label':'Закрыть '+item.row.path}))),previewPath && badge(leaf(previewPath)));
   }
@@ -440,14 +458,16 @@ function createScreen(hub, project, target) {
       const changedTree=JSON.stringify(records)!==JSON.stringify(result.tree);
       records=result.tree;
       partners=result.members;
+      const rightsChanged=writable!==result.writable;
       writable=result.writable;
+      if (rightsChanged) showHeader();
       for (const item of documents.values()) item.row=records.find((entry)=>entry.id===item.row.id) || item.row;
       for (const packet of result.changes) {
         const document=documents.get(packet.document);
         if (document) applyServer(Y,document,packet);
       }
       editor.updateOptions({readOnly:!writable || Boolean(active?.row.deleted)});
-      if (changedTree) showTree();
+      if (changedTree || rightsChanged) showTree();
       showCursors();
       showRight();
       let saved=false;
@@ -480,7 +500,7 @@ function createScreen(hub, project, target) {
       if ([401,403,404,410].includes(error.status)) {
         const message=fault;
         shut();
-        lobby.replaceChildren(el('h2',null,'FHub Live'),muted(message),button('Проверить доступ',()=>void loadLobby()));
+        replace(lobby,el('h2',null,'FHub Live'),muted(message),button('Проверить доступ',()=>void loadLobby()));
         root.replaceChildren(lobby);
       }
     } finally {busy=false;if(still()) {showTabs();updateStatus();}}
@@ -517,7 +537,7 @@ function createScreen(hub, project, target) {
     });
     const task=selectedTask;
     const criteria=task?.attrs.criteria;
-    right.replaceChildren(pane(`Участники · ${partners.length}`,simpleList(memberRows,(item)=>item,'Нет подключений')),
+    replace(right,pane(`Участники · ${partners.length}`,simpleList(memberRows,(item)=>item,'Нет подключений')),
       active && pane('Файл',el('strong',null,active.row.path),muted(`${languageFor(active.row.path)} · ревизия ${active.version}`),
         writable && !active.row.deleted && row(button('Переместить',()=>mutatePath(active.row,false)),button('Удалить',()=>mutatePath(active.row,true))),
         /\.(md|markdown)$/i.test(active.row.path) && button('Markdown',()=>hub.dialog(active.row.path,markdown(active.text.toString()),projectId))),

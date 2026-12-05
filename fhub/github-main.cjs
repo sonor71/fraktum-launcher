@@ -6,7 +6,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { runLocalGit } = require('./github-local.cjs');
 
 const mutations = new Set(['createBranch','createPull','livePublish']);
-const live = new Set(['liveList','liveCreate','liveJoin','liveLeave','liveEnd','liveInvite','liveTree','liveSearch',
+const live = new Set(['liveList','liveCreate','liveJoin','liveLeave','liveEnd','liveInvite','liveTree','liveSearch','liveSearchText',
   'liveOpen','liveAdd','liveMove','liveRemove','livePoll','liveAppend','liveHistory','liveSnapshot','liveSnapshotRead',
   'liveDiff','livePatch','livePublish']);
 const remote = new Set(['account','installations','discover','linked','bind','repo','setPrimary','unbind','head','tree','search','file',

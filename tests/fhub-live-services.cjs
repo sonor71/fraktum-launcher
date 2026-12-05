@@ -55,6 +55,7 @@ async function github(target,options) {
     return Response.json({ref:'refs/heads/fhub-live/ci',object:{sha:pushed}});
   }
   if (route==='/user') return Response.json({login:'ci-user'});
+  if (route==='/contents/') return Response.json([{type:'file',path:'a.js',name:'a.js',size:original.length}]);
   if (route==='/contents/a.js') return Response.json({type:'file',size:original.length,encoding:'base64',content:Buffer.from(original).toString('base64')});
   if (route.startsWith('/contents/')) return Response.json({}, {status:404});
   throw new Error('Unmocked GitHub route: '+route);
@@ -161,6 +162,14 @@ async function run() {
     const reopened=makeDoc((await open(owner,'a.js')).data);
     assert.equal(reopened.text.toString(),'offline one\nBtwo\nCthree\n');
     assert.equal(makeDoc((await open(owner,'new.js')).data).text.toString(),'other file');
+    assert.deepEqual((await send(owner,'liveSearchText',{path:'',term:'offline'})).items,[{path:'a.js',line:1}]);
+    for (let batch=0;batch<24;batch++) {
+      const undoable=edit(reopened,()=>reopened.text.insert(reopened.text.length,'.'));
+      await send(owner,'liveAppend',{document,batch:randomUUID(),payload:undoable});
+    }
+    const compacted=result(await admin.from('fhub_live_documents').select('version,state_version').eq('id',document).single());
+    assert(compacted.state_version>0 && compacted.state_version<=compacted.version);
+    assert.equal(makeDoc((await open(observer,'a.js')).data).text.toString(),reopened.text.toString());
     const seen=await poll(owner,reopened);
     assert(seen.tree.some((entry)=>entry.path==='new.js'));
     const [{version}]=seen.tree.filter((entry)=>entry.id===freshFile.id);

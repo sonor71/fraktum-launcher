@@ -193,6 +193,40 @@ export async function handleLive({ Y, admin, input, user, permissions, repo, get
         ['100644','100755'].includes(item.mode) && item.path.toLowerCase().includes(term)).slice(0, 100).map((item) =>
         metadata({ ...item, name: item.path.split('/').at(-1) })) };
     }
+    case 'liveSearchText': {
+      const term=checked(input.term?.trim(),/^.{2,100}$/u,'Введите от 2 до 100 символов').toLowerCase();
+      const folder=input.path===''?'':livePath(input.path);
+      const prefix=folder ? folder+'/' : '';
+      const adjacent=(path)=>path.startsWith(prefix) && !path.slice(prefix.length).includes('/');
+      const entries=await githubContents(folder,room.base_sha,true);
+      const metadata=Array.isArray(entries)?entries:[];
+      const drafts=read(await documents().select(fields + ',state,original_text').eq('session_id',roomID).limit(300));
+      const paths=new Map(metadata.filter((entry)=>entry.type==='file' && entry.size<=96000 && !excludedPath(entry.path))
+        .map((entry)=>[entry.path,null]));
+      for (const draft of drafts) {
+        if (draft.original_path) paths.delete(draft.original_path);
+        if (!draft.deleted && draft.kind==='file' && adjacent(draft.path) && !excludedPath(draft.path)) paths.set(draft.path,draft);
+      }
+      const searchable=[...paths].slice(0,20);
+      const found=[];
+      for (let index=0;index<searchable.length;index+=5) {
+        const batch=await Promise.all(searchable.slice(index,index+5).map(async ([path,draft])=>{
+          let text;
+          if (draft) text=materialize(Y,draft,await deltas(draft)).text;
+          else {
+            const file=await githubContents(path,room.base_sha,true);
+            if (file?.encoding!=='base64' || !file.content || file.target || file.submodule_git_url) return null;
+            try { text=utf8.decode(decodeUpdate(file.content.replace(/\s/g,''),135000)); }
+            catch { return null; }
+          }
+          if (text.includes('\0')) return null;
+          const line=text.split('\n').findIndex((value)=>value.toLowerCase().includes(term));
+          return line>=0 ? {path,line:line+1} : null;
+        }));
+        found.push(...batch.filter(Boolean));
+      }
+      return {items:found,limited:paths.size>20};
+    }
     case 'liveOpen': {
       const path = livePath(input.path);
       const item = read(await documents().select(fields + ',state,original_text').eq('session_id',roomID).eq('path',path)
