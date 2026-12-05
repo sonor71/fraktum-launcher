@@ -8,6 +8,7 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { fileURLToPath } = require('node:url');
 const path = require('node:path');
+const { createDiagnostics }=require('./diagnostics.cjs');
 const { createRuntime } = require('./runtime-main.cjs');
 const { createComms } = require('./comms-main.cjs');
 const { createIntelligence } = require('./intelligence-main.cjs');
@@ -74,10 +75,13 @@ function preview(bytes, name) {
   return null;
 }
 
-function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, shell, safeStorage, userDir, desktopCapturer, Notification, BrowserView, electronSession }) {
+function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, shell, safeStorage, userDir, desktopCapturer, Notification, BrowserView, electronSession, getVersion = () => require('../package.json').version }) {
   const github = makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, filename, preview });
   const comms = createComms({dialog,getWindow,launcherFile,desktopCapturer,Notification,getConfig});
   let connection;
+  let work={live:false,pending:false};
+  let realtime={state:'offline',checkedAt:null};
+  const searchLast=new WeakMap();
   let generation = 0;
   let serial = Promise.resolve();
   const runtime=createRuntime({dialog,BrowserView,session:electronSession,getWindow,getCurrent:()=>connection,
@@ -86,6 +90,10 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
 
   const intelligence=createIntelligence({dialog,safeStorage,userDir,getWindow,getCurrent:()=>connection,emit:notify,
     query:(current,op,args)=>github(current,{...args,op},()=>current===connection,true)});
+
+  const diagnostics=createDiagnostics({getRealtime:()=>realtime,getRuntime:runtime.activity,getVersion,
+    github:(current)=>github(current,{op:'account'},()=>current===connection),
+    intelligence:(current)=>intelligence.handle(current,{op:'state'})});
 
   function trusted(event) {
     const window = getWindow();
@@ -111,7 +119,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
   function clear(invalidate = true) {
     if (invalidate) generation += 1;
     comms.clear({sameAccount:!invalidate});
-    if(invalidate){runtime.clear();intelligence.clear();}
+    if(invalidate){work={live:false,pending:false};runtime.clear();intelligence.clear();}
     const previous = connection;
     connection = undefined;
     if (previous) {
@@ -194,15 +202,20 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
       });
     }
     channel.subscribe((status) => {
-      if (connection === current) notify(status === 'SUBSCRIBED' ? 'live' : 'offline');
+      if (connection === current) {
+        realtime={state:status==='SUBSCRIBED'?'ok':'offline',checkedAt:new Date().toISOString()};
+        notify(status === 'SUBSCRIBED' ? 'live' : 'offline');
+      }
     });
     return member;
   }
 
   async function ensureAccess(client) {
     if (!result(await client.rpc('fhub_touch'))) {
-      clear();
-      notify('denied');
+      if(connection?.client===client) {
+        clear();
+        notify('denied');
+      }
       throw new Error('Доступ к FHub отозван');
     }
   }
@@ -234,14 +247,24 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
 
   const handlers = {
     snapshot,
-    async entry(client, entry) {
-      return result(await client.from('fhub_entries').select('*').eq('id', id(entry)).eq('removed', false).maybeSingle());
-    },
     async entry(client, target) {
       return result(await client.from('fhub_entries').select('*').eq('id', id(target)).eq('removed', false).maybeSingle());
     },
     async search(client, query) {
-      return result(await client.rpc('fhub_search', { query: string(query, 120) }));
+      query=string(query,120).trim();
+      if(query.length<2)return [];
+      const now=Date.now();
+      if(now-(searchLast.get(client)||0)<350)throw new Error('Подождите перед следующим поиском');
+      searchLast.set(client,now);
+      const [entries,messages]=await Promise.all([
+        client.rpc('fhub_search',{query}).then(result),
+        client.rpc('fhub_comms',{op:'search',args:{query:query.slice(0,100)}}).then(result).catch(()=>[]),
+      ]);
+      return entries.concat(messages.slice(0,20).map((item)=>({kind:'message',id:item.id,title:item.text.slice(0,120),room:item.room_id,seq:item.seq})));
+    },
+    async memoryRecord(client,target) {
+      return result(await client.from('fhub_project_memory').select('id,project_id,title,body,kind,category,stale')
+        .eq('id',id(target)).maybeSingle());
     },
     async readNotification(client, target) {
       return result(await client.rpc('fhub_mark_notifications', { target: id(target, true) }));
@@ -398,12 +421,19 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
   });
 
   ipcMain.handle('fhub:command', async (event, operation, value) => {
-    if (!trusted(event) || (!['github','comms','runtime','intelligence'].includes(operation) && !Object.hasOwn(handlers, operation)) || !connection) throw new Error('Нет доступа к FHub');
+    if (!trusted(event) || (!['github','comms','runtime','intelligence','workState','diagnostics'].includes(operation) && !Object.hasOwn(handlers, operation)) || !connection) throw new Error('Нет доступа к FHub');
     const current = connection;
+    const requestGeneration=generation;
     let output;
     try {
+      if(operation==='workState') {
+        if(typeof value?.live!=='boolean'||typeof value?.pending!=='boolean')throw new Error('Некорректное состояние Live');
+        work={live:value.live,pending:value.live&&value.pending};
+        return null;
+      }
       if (operation==='runtime') output=await runtime.handle(current,value);
-      else if (operation==='intelligence') return await intelligence.handle(current,value);
+      else if (operation==='diagnostics') output=await diagnostics(current,work);
+      else if (operation==='intelligence') output=await intelligence.handle(current,value);
       else if (operation==='comms') output=await comms.handle(current,value,event.senderFrame,()=>connection===current);
       else output = operation === 'github' ? await github(current, value, () => current === connection) : await handlers[operation](current.client, value);
     } catch (error) {
@@ -412,11 +442,14 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
       }
       throw error;
     }
-    if (current !== connection) throw new Error('Сеанс FHub завершён');
+    if (requestGeneration!==generation || (!connection || (current!==connection &&
+        (operation!=='intelligence'||connection.member.id!==current.member.id||connection.config.url!==current.config.url)))) {
+      throw new Error('Сеанс FHub завершён');
+    }
     return output;
   });
 
-  return { clear, allowMedia:comms.allowMedia, checkMedia:comms.checkMedia, checkDisplay:comms.checkDisplay, fullscreen:comms.fullscreen, share:comms.share };
+  return { clear, activity:()=>({fhub:Boolean(connection),...work,runtime:runtime.activity(),stopRuntime:runtime.shutdown}), allowMedia:comms.allowMedia, checkMedia:comms.checkMedia, checkDisplay:comms.checkDisplay, fullscreen:comms.fullscreen, share:comms.share };
 }
 
 module.exports = { registerFHub, filename, preview };

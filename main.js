@@ -6,8 +6,9 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 const http = require('http');
-const { URL } = require('url');
+const { URL, fileURLToPath } = require('url');
 const { spawn } = require('child_process');
+const { createUpdates } = require('./launcher-updates.cjs');
 const { registerFHub } = require('./fhub/main.cjs');
 
 // Russia/unstable-provider hardening: Electron/Chromium can break on HTTP/2/QUIC
@@ -43,8 +44,7 @@ try {
 let autoUpdater = null;
 try {
   ({ autoUpdater } = require('electron-updater'));
-  autoUpdater.logger = log;
-  if (autoUpdater.logger?.transports?.file) autoUpdater.logger.transports.file.level = 'info';
+  autoUpdater.logger = null; // Only the bounded update events below reach the application log.
   log.info('[Updater] electron-updater initialized');
 } catch (e) {
   log.warn('[Updater] electron-updater unavailable:', String(e?.message || e));
@@ -53,6 +53,8 @@ try {
 const isMac = process.platform === 'darwin';
 const isWin = process.platform === 'win32';
 let mainWin = null;
+const updates=createUpdates({updater:app.isPackaged?autoUpdater:null,dialog,log,getWindow:()=>mainWin,
+  getWork:()=>fhub?.activity()||{},emit:(value)=>sendToRenderer('update:status',value)});
 let fhub;
 let extractZip = null;
 try {
@@ -295,8 +297,7 @@ function createWindow() {
   });
 
   if (app.isPackaged && autoUpdater) {
-    setupAutoUpdate();
-    safeCheckForUpdates();
+    void updates.check();
   }
 }
 
@@ -322,70 +323,6 @@ function hardenSession() {
     if (fhub) fhub.share(request,callback);
     else callback({});
   });
-}
-
-function setupAutoUpdate() {
-  if (!autoUpdater) return;
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-
-  autoUpdater.removeAllListeners();
-
-  autoUpdater.on('checking-for-update', () => {
-    log.info('[Updater] checking');
-    sendToRenderer('update:status', { state: 'checking' });
-  });
-
-  autoUpdater.on('update-downloaded', (info) => {
-  log.info('[Updater] downloaded', info);
-  sendToRenderer('update:status', { state: 'downloaded', version: info?.version || null });
-
-  try {
-    const res = dialog.showMessageBoxSync(mainWin, {
-      type: 'question',
-      buttons: ['Перезапустить сейчас', 'Позже'],
-      defaultId: 0,
-      cancelId: 1,
-      message: `Доступна новая версия ${info?.version || ''}. Установить сейчас?`
-    });
-
-    if (res === 0) {
-      autoUpdater.quitAndInstall();
-    }
-  } catch (e) {
-    log.error('[Updater] update dialog failed', e);
-  }
-});
-
-  autoUpdater.on('update-not-available', () => {
-    log.info('[Updater] none');
-    sendToRenderer('update:status', { state: 'none' });
-  });
-
-  autoUpdater.on('download-progress', (p) => {
-    sendToRenderer('update:progress', {
-      percent: Math.round(p.percent || 0),
-      transferred: p.transferred || 0,
-      total: p.total || 0,
-    });
-  });
-
-  autoUpdater.on('error', (err) => {
-    log.error('[Updater] error', err);
-    sendToRenderer('update:status', { state: 'error', error: String(err?.message || err) });
-  });
-}
-
-async function safeCheckForUpdates() {
-  if (!autoUpdater) return { ok: false, reason: 'updater-disabled' };
-  try {
-    await autoUpdater.checkForUpdates();
-    return { ok: true };
-  } catch (e) {
-    log.error('[Updater] check failed', e);
-    sendToRenderer('update:status', { state: 'error', error: String(e?.message || e) });
-    return { ok: false, error: String(e?.message || e) };
-  }
 }
 
 function sendToRenderer(channel, payload) {
@@ -967,7 +904,7 @@ async function openCardGame({ forceUpdate = false } = {}) {
 function setupIpc() {
   fhub = registerFHub({
     ipcMain, dialog, shell, safeStorage, userDir, desktopCapturer, Notification, BrowserView, electronSession:session, getWindow: () => mainWin, getConfig: getLauncherConfig,
-    launcherFile: path.join(__dirname, 'index.html'),
+    launcherFile: path.join(__dirname, 'index.html'), getVersion:()=>app.getVersion(),
   });
   ipcMain.handle('select-exe', async () => {
     const filters = isWin
@@ -1102,21 +1039,14 @@ function setupIpc() {
   });
   ipcMain.handle('user-data-path', () => app.getPath('userData'));
 
-  ipcMain.handle('update:check', async () => {
-    if (!app.isPackaged) return { ok: false, dev: true, message: 'Auto-update доступен только в собранной версии.' };
-    return safeCheckForUpdates();
-  });
-
-  ipcMain.handle('update:quitAndInstall', () => {
-    if (!app.isPackaged) return { ok: false, dev: true };
-    if (!autoUpdater) return { ok: false, message: 'Модуль автообновлений отсутствует.' };
-    try {
-      autoUpdater.quitAndInstall();
-      return { ok: true };
-    } catch (e) {
-      return { ok: false, error: String(e?.message || e) };
-    }
-  });
+  const updateAccess=(event)=>{
+    if(!mainWin||event.sender!==mainWin.webContents||event.senderFrame!==mainWin.webContents.mainFrame) return false;
+    try{return fileURLToPath(event.senderFrame.url)===path.join(__dirname,'index.html');}
+    catch{return false;}
+  };
+  for (const [channel,action] of [['update:status',updates.status],['update:check',updates.check],['update:quitAndInstall',updates.install]]) {
+    ipcMain.handle(channel,(event)=>updateAccess(event)?action():{ok:false,message:'Команда доступна в окне лаунчера.'});
+  }
 }
 
 app.setAppUserModelId('com.fraktum.launcher');
@@ -1133,7 +1063,20 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
+let stoppingForQuit=false;
+app.on('before-quit', (event) => {
+  const work=fhub?.activity();
+  if(work?.runtime) {
+    event.preventDefault();
+    if(!stoppingForQuit) {
+      stoppingForQuit=true;
+      void work.stopRuntime().catch(()=>log.warn('[Runtime] cleanup failed')).finally(()=>{
+        stoppingForQuit=false;
+        app.quit();
+      });
+    }
+    return;
+  }
   if (cardGameServer) {
     try { cardGameServer.close(); } catch (_e) {}
     cardGameServer = null;
