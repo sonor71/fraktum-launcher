@@ -15,3 +15,6 @@ verify_jwt = false
 [functions.fhub-github]
 # The handler checks user JWTs with Auth and verifies optional webhook HMAC separately.
 verify_jwt = false
+
+[functions.fhub-comms-ice]
+verify_jwt = false

@@ -8,6 +8,7 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { fileURLToPath } = require('node:url');
 const path = require('node:path');
+const { createComms } = require('./comms-main.cjs');
 const { makeGitHubBridge } = require('./github-main.cjs');
 const { resolveFHubConfig, serviceUrl } = require('./config.cjs');
 
@@ -71,8 +72,9 @@ function preview(bytes, name) {
   return null;
 }
 
-function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, shell, safeStorage, userDir }) {
+function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, shell, safeStorage, userDir, desktopCapturer, Notification }) {
   const github = makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, filename, preview });
+  const comms = createComms({dialog,getWindow,launcherFile,desktopCapturer,Notification,getConfig});
   let connection;
   let generation = 0;
   let serial = Promise.resolve();
@@ -100,6 +102,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
 
   function clear(invalidate = true) {
     if (invalidate) generation += 1;
+    comms.clear({sameAccount:!invalidate});
     const previous = connection;
     connection = undefined;
     if (previous) {
@@ -173,6 +176,13 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
           if (connection === current) notify('data');
         });
       }
+    }
+    for (const event of ['INSERT','UPDATE']) {
+      channel.on('postgres_changes',{schema:'public',table:'fhub_comms_wake',event,filter:`recipient=eq.${memberId}`}, ({new: payload})=>{
+        if (connection!==current) return;
+        notify({type:'comms',room:payload.room_id,reason:payload.reason});
+        comms.alert(current,payload,()=>connection===current);
+      });
     }
     channel.subscribe((status) => {
       if (connection === current) notify(status === 'SUBSCRIBED' ? 'live' : 'offline');
@@ -379,14 +389,15 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
   });
 
   ipcMain.handle('fhub:command', async (event, operation, value) => {
-    if (!trusted(event) || (operation !== 'github' && !Object.hasOwn(handlers, operation)) || !connection) throw new Error('Нет доступа к FHub');
+    if (!trusted(event) || (!['github','comms'].includes(operation) && !Object.hasOwn(handlers, operation)) || !connection) throw new Error('Нет доступа к FHub');
     const current = connection;
     let output;
     try {
-      output = operation === 'github' ? await github(current, value, () => current === connection) : await handlers[operation](current.client, value);
+      if (operation==='comms') output=await comms.handle(current,value,event.senderFrame,()=>connection===current);
+      else output = operation === 'github' ? await github(current, value, () => current === connection) : await handlers[operation](current.client, value);
     } catch (error) {
-      if (current === connection && operation === 'github' && Number.isInteger(error?.status)) {
-        return { githubFailure: { status: error.status, message: error.message } };
+      if (current === connection && ['github','comms'].includes(operation) && Number.isInteger(error?.status)) {
+        return { [operation+'Failure']: { status: error.status, message: error.message } };
       }
       throw error;
     }
@@ -394,7 +405,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
     return output;
   });
 
-  return { clear };
+  return { clear, allowMedia:comms.allowMedia, checkMedia:comms.checkMedia, share:comms.share };
 }
 
 module.exports = { registerFHub, filename, preview };

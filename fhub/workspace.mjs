@@ -2,6 +2,7 @@ import { online, projectContext, roles } from './domain.mjs';
 import { ai, journal, knowledge, overview, projects, tasks, team, showTask, showPublication, showDocument, showAI, showMember } from './views.mjs';
 import { repositories, showVersions } from './repositories.mjs';
 import { notificationDialog, searchDialog, redactContext } from './collaboration.mjs';
+import { commsView, startComms, disposeComms, notifyComms } from './comms-view.mjs';
 import { liveView, resetLive } from './live-view.mjs';
 import { resetGitHub } from './github-view.mjs';
 import { restoreNavigation, saveNavigation, workspaceError as errorText } from './preferences.mjs';
@@ -16,7 +17,7 @@ const gameButtons = [...document.querySelectorAll('#btnNovel, #btnCards')];
 const empty = () => ({ entries: [], members: [], grants: [], activity: [], timeline: [], attachmentNames: [], notifications: [], unread: 0, trash: [], fileLimit: 25 * 1024 * 1024 });
 const tabs = [
   ['overview', 'Обзор', '◈', overview], ['projects', 'Проекты', '◫', projects],
-  ['repositories', 'Репозитории', '⌘', repositories], ['live', 'FHub Live', '◈', liveView], ['tasks', 'Задачи', '▤', tasks],
+  ['repositories', 'Репозитории', '⌘', repositories], ['live', 'FHub Live', '◈', liveView], ['comms','Общение','◉',commsView], ['tasks', 'Задачи', '▤', tasks],
   ['journal', 'Журнал разработки', '≡', journal], ['knowledge', 'База знаний', '▣', knowledge],
   ['team', 'Команда', '◉', team], ['ai', 'AI-центр', '✦', ai], ['settings', 'Настройки', '⚙', settings],
 ];
@@ -368,11 +369,12 @@ const hub = {
     go(route[0], record.project_id || record.id);
     route[1]?.(hub, record);
   },
-  dialog: openDialog, closeDialog, form, confirm,
+  dialog: openDialog, get dialogOpen() { return dialog.open; }, closeDialog, form, confirm,
   async command(operation, value) {
     const result = await window.fhub.command(operation, value);
-    if (operation === 'github' && result?.githubFailure) {
-      const { message, status } = result.githubFailure;
+    const failure=['github','comms'].includes(operation) ? result?.[operation+'Failure'] : null;
+    if (failure) {
+      const { message, status } = failure;
       throw Object.assign(new Error(message), { status });
     }
     return result;
@@ -427,6 +429,7 @@ function hide() {
 function reset() {
   resetGitHub(hub);
   resetLive(hub);
+  disposeComms(hub);
   authVersion += 1;
   member = null;
   data = empty();
@@ -466,6 +469,7 @@ async function authenticate() {
     }
     if (member && member.id !== authorized.id) reset();
     member = authorized;
+    startComms(hub);
     navButton.hidden = false;
     if (visible) scheduleRefresh();
   } catch (error) {
@@ -481,7 +485,9 @@ if (window.fhub) {
   content.addEventListener('dragstart', () => { dragging = true; });
   content.addEventListener('dragend', () => { dragging = false; if (renderPending) render(false); });
   root.addEventListener('focusout', () => { if (renderPending) setTimeout(() => render(false), 0); });
+  window.addEventListener('pagehide',()=>disposeComms(hub));
   window.fhub.subscribe((event) => {
+    if (event?.type?.startsWith('comms')) {notifyComms(hub,event);return;}
     if (event?.transfer) { transfers.get(event.transfer)?.(event); return; }
     if (event === 'denied') reset();
     else {
