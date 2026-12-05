@@ -242,7 +242,7 @@ async function refresh() {
         const oldProjects = new Set(data.entries.filter((entry) => entry.kind === 'project').map((entry) => entry.id));
         for (const entry of response.entries) if (entry.kind === 'project') oldProjects.delete(entry.id);
         const scopeChanged = oldProjects.size > 0 || own.role !== member.role;
-        if (scopeChanged) { resetGitHub(hub); resetLive(hub); }
+        if (scopeChanged) { resetGitHub(hub); resetLive(hub); resetIntelligence(hub); }
         data = response;
         member = own;
         if (restorePending) {

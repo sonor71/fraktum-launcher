@@ -211,7 +211,7 @@ function createScreen(hub, project, target) {
         return [
           {kind:'github',label:'Исходная версия GitHub',text:`${repo.name} · ${room.branch} · ${room.base_sha}`},
           ...[...documents.values()].filter((item)=>!item.row.deleted&&safeContextPath(item.row.path)).slice(0,12)
-            .map((item)=>({kind:'draft',label:item.row.path,path:item.row.path,text:item.text.toString().slice(0,16000)})),
+            .map((item)=>({kind:'draft',label:item.row.path,path:item.row.path,revision:!item.flight&&!item.pending.length?item.version:null,text:item.text.toString().slice(0,16000)})),
           active&&safeContextPath(active.row.path)&&selection&&!selection.isEmpty()?
             {kind:'selection',label:'Выделенный фрагмент · '+active.row.path,path:active.row.path,text:active.model.getValueInRange(selection)}:null,
         ].filter(Boolean);
@@ -279,7 +279,7 @@ function createScreen(hub, project, target) {
       button('Сохранить',() => void tick()),button('Изменения',handle(changesDialog)),writable && repo.canPush && button('Создать коммит',handle(changesDialog),true),
       button(assistantOpen?'Скрыть ассистента':'ИИ-ассистент',()=>{
         assistantOpen=!assistantOpen;
-        if(assistantOpen){rightHidden=false;hidden(right,false);grid.classList.remove('no-right');}
+        if(assistantOpen){rightHidden=false;hidden(right,false);grid.classList.remove('no-right');assistant.refresh();}
         showRight();showHeader();
       }),
       button('Звонок Live',handle(()=>connectLiveComms(hub,projectId,room.id,chat,true))),
@@ -673,7 +673,11 @@ function createScreen(hub, project, target) {
           if (event.target.checked) selected.set(item.id,key);
           else selected.delete(item.id);
         }});
-        diff.replaceChildren(row(el('strong',null,result.path),el('label',null,mark,'Включить в коммит')),diffPane(result.original,result.draft));
+        diff.replaceChildren(row(el('strong',null,result.path),el('label',null,mark,'Включить в коммит'),
+          safeContextPath(result.path)&&button('Проверить с ИИ',()=>{
+            hub.closeDialog();assistantOpen=true;rightHidden=false;hidden(right,false);grid.classList.remove('no-right');
+            showRight();showHeader();assistant.openReview(result.path,result.original,result.draft);
+          })),diffPane(result.original,result.draft));
       }))), 'Нет изменений'),diff,
       writable && repo.canPush && row(title,branch,button('Подтвердить публикацию',commit,true)),resultBox),projectId);
   }

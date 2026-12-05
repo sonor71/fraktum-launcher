@@ -90,3 +90,59 @@ test('only explicit modes parse actions and security paths are restricted on the
   for(const path of ['../file.js','package.json','supabase/migrations/new.sql','src/auth-config.ts','.github/workflows/test.yml','.env.local'])assert(!safeEditPath(path));
   assert(!safeReplacement('old','DROP POLICY secret ON production'));
 });
+
+test('repository index finds definitions and excludes files containing credentials',async()=>{
+  const {indexable,indexFile,searchIndex}=await import('../fhub/intelligence-index.mjs');
+  const source={path:'src/operations.ts',sha:'rev',size:120};
+  assert(indexable(source));
+  assert(!indexable({...source,path:'node_modules/pkg/main.js'}));
+  assert(!indexable({...source,path:'public/hero.webp'}));
+  assert.equal(indexFile(source,'token = "credentials"'),null);
+  const items=[indexFile(source,'// explanation\nexport async function resolveMarket() {}'),
+    indexFile({...source,path:'docs/index.md'},'Use resolveMarket in development')];
+  assert.deepEqual(searchIndex(items,'resolveMarket').map(({path,line})=>[path,line]),[[source.path,2],['docs/index.md',1]]);
+});
+
+test('main intelligence restores encrypted owner history and conceals provider keys',async(t)=>{
+  const fs=require('node:fs/promises');
+  const os=require('node:os');
+  const path=require('node:path');
+  const {createIntelligence}=require('../fhub/intelligence-main.cjs');
+  const endpoint=await serve(t,async(request,response)=>{
+    assert.equal(request.headers.authorization,'Bearer local-test-key');
+    if(request.url==='/v1/models')return response.end('{"data":[{"id":"test"}]}');
+    const parts=[];
+    for await(const part of request)parts.push(part);
+    const input=JSON.parse(Buffer.concat(parts));
+    assert(!JSON.stringify(input).includes('secret-to-remove'));
+    assert.equal(input.tools,undefined);
+    response.writeHead(200,{'Content-Type':'text/event-stream'});
+    response.end('data: {"choices":[{"delta":{"content":"Test answer"}}]}\n\ndata: [DONE]\n\n');
+  });
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'fhub-intelligence-test-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  // Use a test double for platform encryption. This tests the storage lifecycle.
+  const safeStorage={isEncryptionAvailable:()=>true,encryptString:(text)=>Buffer.from(text,'utf8').reverse(),
+    decryptString:(bytes)=>Buffer.from(bytes).reverse().toString('utf8')};
+  const owner='870ebfbc-fb6d-4735-a736-e85dcef26f3f', other='16fcfc8d-92e5-4db4-b774-69e7886d8027';
+  const client={from:()=>({select(){return this;},eq(){return this;},async maybeSingle(){return {data:{id:current.member.id}};}})};
+  let current={config:{url:'https://test.invalid'},member:{id:owner},client};
+  const create=()=>createIntelligence({getCurrent:()=>current,emit:()=>{},safeStorage,userDir:dir});
+  let intelligence=create();
+  const ask=(op,fields={})=>intelligence.handle(current,{op,...fields});
+  const profile=await ask('profileSave',{provider:'compatible',title:'Test model',model:'test',endpoint,key:'local-test-key'});
+  await assert.rejects(ask('generate',{mode:'Ask',profile,question:'Question'}),/идентификатор/);
+  const reply=await ask('generate',{mode:'Ask',profile,request:other,question:'Question',context:[
+    {kind:'project',label:'Project',text:'password = secret-to-remove'},
+  ]});
+  assert.equal(reply.answer,'Test answer');
+  assert.equal(reply.proposal,null);
+  intelligence.clear();
+  intelligence=create();
+  assert.equal((await ask('thread',{thread:reply.id})).turns[0].answer,'Test answer');
+  assert.equal((await ask('state')).profiles[0].key,undefined);
+  assert.equal((await ask('state')).profiles[0].hasKey,true);
+  current={...current,member:{id:other}};
+  assert.deepEqual((await ask('state')).threads,[]);
+  await assert.rejects(ask('thread',{thread:reply.id}),/Диалог недоступен/);
+});

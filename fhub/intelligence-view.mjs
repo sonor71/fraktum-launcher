@@ -132,15 +132,20 @@ export function intelligencePanel(hub,{project,task,scope=()=>({}),extra=()=>[],
     const output=markdownFor(requestText,mode.value,materials);
     if(output.length>40000)throw new Error('Сократите запрос или выберите меньше материалов');
     const history=includeHistory.checked?turns.slice(-4):[];
+    const captured=documents();
+    const verified=materials.filter((item)=>item.kind==='draft').flatMap((material)=>{
+      const source=[...sources.values()].find((item)=>item.kind==='draft'&&item.path===material.path);
+      const doc=captured.find((item)=>item.path===material.path);
+      return doc&&source?.revision===doc.version?[doc]:[];
+    });
     const lines=stack(muted(`Контекст: ${materials.length} материалов, ${materials.reduce((sum,item)=>sum+item.text.length,0)} символов. История: ${history.length} обменов.`),
       el('pre',{class:'fh-live-code fh-int-preview'},output),
       history.length && el('pre',{class:'fh-live-code fh-int-preview'},history.map((item)=>item.question.slice(0,1000)+'\n'+item.answer.slice(0,1000)).join('\n\n')),
       row(button('Копировать для Codex',()=>hub.copy(output)),
         button('Сохранить Markdown',()=>void perform(()=>command('export',{text:output}))),
         button('Подтвердить контекст',()=>{
-          const open=documents();
           approved={materials,question:requestText,mode:mode.value,profile:model.value,budget:Number(budget.value),
-            docs:open.filter((doc)=>materials.some((item)=>item.kind==='draft'&&item.path===doc.path)),history:includeHistory.checked};
+            docs:verified,history:includeHistory.checked};
           send.disabled=!(requestText&&model.value)||!!request;
           hub.closeDialog();
           status.textContent='Контекст проверен. Нажмите «Отправить» для запроса локальной модели.';
@@ -227,6 +232,13 @@ export function intelligencePanel(hub,{project,task,scope=()=>({}),extra=()=>[],
         el('pre',{class:'fh-int-answer'},proposal?.summary||turn.answer),
         proposal?.tasks?.length&&project&&hub.canWrite(project.id)&&stack(proposal.tasks.map((item)=>
           pane(item.title,muted(item.body),button('Создать задачу',()=>createTask(item))))),
+        proposal?.findings?.length&&stack(proposal.findings.map((item)=>pane(item.category,
+          row(badge(item.severity),item.path&&muted(item.path+(item.line?':'+item.line:''))),
+          muted(item.explanation),item.suggestion&&muted(item.suggestion),item.confidence&&muted(item.confidence),
+          project&&hub.canWrite(project.id)&&button('Создать задачу после проверки',()=>createTask({
+            title:`${item.category} · ${item.path||'Ревью'}`.slice(0,180),
+            body:[item.explanation,item.suggestion,item.confidence].filter(Boolean).join('\n\n'),
+          }))))),
         proposal?.edits&&button('Предпросмотр правок',()=>{selectedProposal=turn;page='proposals';void perform(render);}),
         row(button('Копировать ответ',()=>hub.copy(turn.answer)),
           project&&hub.canWrite(project.id)&&button('Предложить в память',()=>memoryEditor(hub,command,project,null,turn.answer.slice(0,12000)))));
@@ -252,6 +264,19 @@ export function intelligencePanel(hub,{project,task,scope=()=>({}),extra=()=>[],
       label('Точное имя модели на сервере',name),label('Ключ локального API',key),record?.hasKey&&label('Удалить сохранённый ключ',removeKey),feedback,submit),project?.id);
   }
 
+  async function searchRepository() {
+    const term=question.value.trim().slice(0,500);
+    if(!term)throw new Error('Введите запрос или название файла');
+    status.textContent='Проверяем права и обновляем локальный индекс…';
+    const response=await command('indexSearch',{query:term});
+    for(const result of response.results){
+      const label=`${result.path} · GitHub ${response.base.slice(0,8)} · строка ${result.line}`;
+      const item={kind:'github',label,path:result.path,text:result.excerpt};
+      sources.set(`github:${item.path}:${item.label}`,item);
+    }
+    drawMaterials();
+    status.textContent=`Индекс: ${response.available} текстовых файлов. Совпадений: ${response.results.length}. Выберите нужные фрагменты.`;
+  }
   async function render() {
     buttons();
     panel.replaceChildren(status);
@@ -268,14 +293,14 @@ export function intelligencePanel(hub,{project,task,scope=()=>({}),extra=()=>[],
         !model.options.length&&muted('Добавьте локальную модель во вкладке «Модели». Подготовка контекста для Codex доступна без модели.'),
         label('Запрос',question),label('Объём контекста',budget),turns.length>0&&label('Включить последние четыре обмена',includeHistory),
         el('details',{open:page==='context'},el('summary',null,'Материалы'),contextList,
-          row(button('Обновить список',()=>void perform(refreshMaterials)),button('Подобрать по запросу',suggest))),
+          row(button('Обновить список',()=>void perform(refreshMaterials)),button('Подобрать по запросу',suggest),scope().session&&button('Искать в репозитории',()=>void perform(searchRepository)))),
         row(button('Предпросмотр контекста',()=>void perform(async()=>preview())),page==='assistant'&&send));
       return;
     }
     if(page==='models') {
       panel.append(button('Добавить модель',()=>profileEditor(),true),...profileState.profiles.map((item)=>{
         const feedback=el('p',{class:'fh-muted',role:'status'});
-        return pane(item.title,muted(`${providerNames[item.provider]} · ${item.model} · ${item.endpoint} · локальный текстовый API`),feedback,
+        return pane(item.title,muted(`${providerNames[item.provider]} · ${item.model} · ${item.endpoint} · локальный текстовый API с потоковым ответом`),feedback,
           row(button('Проверить',()=>void perform(async()=>{
             feedback.textContent='Запрашиваем список моделей…';
             try {
@@ -331,16 +356,24 @@ export function intelligencePanel(hub,{project,task,scope=()=>({}),extra=()=>[],
   }
 
   for(const control of [question,mode,model,budget,includeHistory])control.addEventListener('input',invalidate);
-  const api={root,openDiagnostic(text){
+  const api={root,refresh(){void perform(async()=>{await load();await refreshMaterials();});},
+    openReview(path,before,after){
+      if(!safeContextPath(path))return;
+      selectedDiff={kind:'draft',label:'Сравнение · '+path,path,text:`Исходный GitHub\n${before.slice(0,7000)}\n\nСовместный черновик\n${after.slice(0,7000)}`};
+      picked.add('draft:'+path+':'+selectedDiff.label);
+      question.value='Проверь выбранное изменение. Укажи только замечания, которые опираются на контекст.';
+      mode.value='Review';page='assistant';
+      void perform(render);
+    },openDiagnostic(text){
     const value=clean(text).slice(0,6000);
     question.value='Объясни причину ошибки и предложи способ проверки.';
     mode.value='Debug';page='assistant';
     diagnostic=value; picked.add('runtime:Выбранная строка Runtime:Выбранная строка Runtime');
     void perform(render);
   },dispose(){if(request){requests.delete(request);void command('stop',{request}).catch(()=>{});}}};
-  let diagnostic='';
+  let diagnostic='', selectedDiff;
   const initialExtra=extra;
-  extra=async()=>[...await initialExtra(),...(diagnostic?[{kind:'runtime',label:'Выбранная строка Runtime',text:diagnostic}]:[])];
+  extra=async()=>[...await initialExtra(),...(selectedDiff?[selectedDiff]:[]),...(diagnostic?[{kind:'runtime',label:'Выбранная строка Runtime',text:diagnostic}]:[])];
   if(task?.()){mode.value='Plan';question.value='Составь техническое задание, критерии готовности и подзадачи.';}
   void perform(render);
   return api;

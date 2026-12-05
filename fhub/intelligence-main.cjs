@@ -5,6 +5,7 @@ const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { generate, models, origin, providers } = require('./intelligence-provider.cjs');
 const domain = import('./intelligence-domain.mjs');
+const indexing=import('./intelligence-index.mjs');
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 function identifier(value) {
@@ -22,6 +23,8 @@ function createIntelligence({dialog,safeStorage,userDir,getWindow,getCurrent,emi
   const account=(current)=>createHash('sha256').update(current.config.url+'\n'+current.member.id).digest('hex');
   const file=(key)=>path.join(userDir,'fhub-intelligence',key+'.vault');
   let vaultKey, load, queue=Promise.resolve(), generation=0, running;
+  const indexes=new Map();
+  let indexingActive=false;
   const empty=()=>({profiles:[],threads:[],defaultModel:'',recommendations:{}});
 
   function vault(key) {
@@ -92,7 +95,46 @@ function createIntelligence({dialog,safeStorage,userDir,getWindow,getCurrent,emi
       if(!thread)throw new Error('Диалог недоступен');
       return thread;
     };
+    if(op==='indexSearch') {
+      if(indexingActive)throw new Error('Индекс уже обновляется');
+      indexingActive=true;
+      try {
+        const live=scope(input);
+        const {indexable,indexFile,searchIndex}=await indexing;
+        const indexKey=key+':'+live.repository;
+        const tree=await query(current,'liveRuntimeTree',live);
+        const previous=indexes.get(indexKey)||new Map(), next=new Map(), changed=[];
+        let size=0;
+        for(const entry of tree.files.filter(indexable).slice(0,80)){
+          if(size+entry.size>2000000)break;
+          size+=entry.size;
+          const old=previous.get(entry.path);
+          if(old?.sha===entry.sha)next.set(entry.path,old);
+          else changed.push(entry);
+        }
+        for(let i=0;i<changed.length;i+=8){
+          if(!valid())throw new Error('Сеанс FHub завершён');
+          const items=changed.slice(i,i+8);
+          const blobs=await query(getCurrent(),'liveRuntimeBlobs',{...live,items});
+          for(const blob of blobs){
+            const entry=items.find((item)=>item.path===blob.path);
+            if(!entry)continue;
+            try {
+              const text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.from(blob.content,'base64'));
+              const item=indexFile(entry,text);
+              if(item)next.set(entry.path,item);
+            } catch { /* Binary data is excluded. */ }
+          }
+        }
+        if(!valid())throw new Error('Сеанс FHub завершён');
+        indexes.delete(indexKey);
+        indexes.set(indexKey,next);
+        if(indexes.size>2)indexes.delete(indexes.keys().next().value);
+        return {base:tree.base,available:next.size,results:searchIndex(next.values(),string(input.query||'',500))};
+      } finally { indexingActive=false; }
+    }
     if(op==='state'&&input.session)await query(current,'liveHistory',scope(input));
+    if(!valid())throw new Error('Сеанс FHub завершён');
     if(op==='state')return {persistent:secure(),profiles:state.profiles.map(({key,...item})=>({...item,hasKey:Boolean(key)})),
       defaultModel:state.recommendations[project]||state.defaultModel,threads:state.threads
         .filter((row)=>row.project===(project||null)&&row.session===(input.session||null)&&row.repository===(input.repository||null))
@@ -222,7 +264,7 @@ function createIntelligence({dialog,safeStorage,userDir,getWindow,getCurrent,emi
     } finally { if(running?.id===request)running=undefined; }
   }
 
-  return {handle,clear(){generation+=1;running?.controller.abort();running=undefined;vaultKey=undefined;load=undefined;}};
+  return {handle,clear(){generation+=1;running?.controller.abort();running=undefined;vaultKey=undefined;load=undefined;indexes.clear();}};
 }
 
 module.exports={createIntelligence};
