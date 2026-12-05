@@ -2,8 +2,8 @@ name: FHub checks
 
 on:
   push:
-    branches: [fhub-alpha, fhub-stability, fhub-qol, fhub-github-integration]
-    paths-ignore: [FHUB_TEST_REPORT.md, FHUB_GITHUB_TEST_REPORT.md]
+    branches: [fhub-alpha, fhub-stability, fhub-qol, fhub-github-integration, fhub-live]
+    paths-ignore: [FHUB_TEST_REPORT.md, FHUB_GITHUB_TEST_REPORT.md, FHUB_LIVE_TEST_REPORT.md]
 
 permissions:
   contents: read
@@ -20,6 +20,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Check packaged Monaco assets
+        run: node -e "const a=require('@electron/asar'); const files=a.listPackage('dist/win-unpacked/resources/app.asar'); for(const name of ['live-editor.js','live-editor.css','editor.worker.js','typescript.worker.js']) if(!files.some(path=>path.includes('generated') && path.endsWith(name))) throw new Error('Missing '+name)"
       - uses: actions/upload-artifact@v4
         with:
           name: Fraktum-Launcher-test-Windows
@@ -69,6 +71,7 @@ jobs:
           set +a
           psql "$DB_URL" -f tests/fhub-access.sql
           node tests/fhub-services.cjs
+          node tests/fhub-live-services.cjs
       - name: Show local service diagnostics
         if: failure()
         run: |

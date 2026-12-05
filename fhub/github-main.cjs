@@ -5,7 +5,10 @@ const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { runLocalGit } = require('./github-local.cjs');
 
-const mutations = new Set(['createBranch','createPull']);
+const mutations = new Set(['createBranch','createPull','livePublish']);
+const live = new Set(['liveList','liveCreate','liveJoin','liveLeave','liveEnd','liveInvite','liveTree','liveSearch','liveSearchText',
+  'liveOpen','liveAdd','liveMove','liveRemove','livePoll','liveAppend','liveHistory','liveSnapshot','liveSnapshotRead',
+  'liveDiff','livePatch','livePublish']);
 const remote = new Set(['account','installations','discover','linked','bind','repo','setPrimary','unbind','head','tree','search','file',
   'branches','history','commit','compare','pulls','pull','sync','taskLinks','relatedTasks','linkTask','unlinkTask','journal','createBranch','createPull']);
 const repositoryId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -126,7 +129,7 @@ function makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, file
   }
 
   return async (session, input, isCurrent) => {
-    if (!input || typeof input !== 'object' || Array.isArray(input) || JSON.stringify(input).length > 16000) throw new Error('Некорректный запрос GitHub');
+    if (!input || typeof input !== 'object' || Array.isArray(input) || JSON.stringify(input).length > (input.op === 'liveAppend' || input.op === 'liveOutboxPut' ? 360000 : 16000)) throw new Error('Некорректный запрос GitHub');
     const key = keyOf(session);
     const { op } = input;
     if (op === 'deviceStart') {
@@ -166,14 +169,45 @@ function makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, file
       return { disconnected: true };
     }
     if (['localPath','localChoose','localOpen','localClone','localUpdate'].includes(op)) return localAction(session,key,input,isCurrent);
-    if (!remote.has(op)) throw new Error('Неизвестная операция GitHub');
+    if (['liveOutboxRead','liveOutboxPut'].includes(op)) {
+      if (!repositoryId.test(input.session) || !repositoryId.test(input.document)) throw new Error('Некорректный черновик');
+      const name = `live-${input.session}-${input.document}`;
+      if (!secure()) return { persistent:false };
+      if (op === 'liveOutboxRead') {
+        try {
+          return { persistent:true, payload:safeStorage.decryptString(await fs.readFile(statePath(key,name))) };
+        } catch (error) {
+          if (error.code === 'ENOENT') return { persistent:true, payload:'' };
+          throw new Error('Не удалось восстановить локальный черновик');
+        }
+      }
+      if (!isCurrent()) throw new Error('Сеанс FHub завершён');
+      if (typeof input.payload !== 'string' || (input.payload && !/^[A-Za-z0-9+/]+={0,2}$/.test(input.payload))) {
+        throw new Error('Некорректный черновик');
+      }
+      if (input.payload) {
+        const entries=await fs.readdir(path.dirname(statePath(key,name))).catch((error)=>{
+          if (error.code==='ENOENT') return [];
+          throw error;
+        });
+        if (!entries.includes(name) && entries.filter((entry)=>/^live-[a-f0-9-]{73}$/i.test(entry)).length>=80) {
+          throw new Error('Лимит локальных черновиков. Подключитесь к серверу и синхронизируйте правки');
+        }
+        if (!isCurrent()) throw new Error('Сеанс FHub завершён');
+        await write(key,name,safeStorage.encryptString(input.payload));
+      } else await fs.rm(statePath(key,name),{force:true});
+      return { persistent:true };
+    }
+    if (!remote.has(op) && !live.has(op)) throw new Error('Неизвестная операция GitHub');
     // Credentials and consent come from this process, never from renderer input.
     const { token: _token, receipt: _receipt, confirm: _confirm, ...args } = input;
     if (mutations.has(op)) {
       const repo = await call(session, key, { op: 'repo', project: args.project, repository: args.repository });
-      const detail = op === 'createBranch' ? `${args.base} → ${args.branch}` : `${args.head} → ${args.base}\n${args.title}`;
+      const detail = op === 'createBranch' ? `${args.base} → ${args.branch}` :
+        op === 'livePublish' ? `${args.output} · ${args.files?.length || 0} файлов\n${args.message}` : `${args.head} → ${args.base}\n${args.title}`;
       const confirmation = await dialog.showMessageBox(getWindow(), { type: 'question', buttons: ['Отмена','Подтвердить'],
-        defaultId: 0, cancelId: 0, message: op === 'createBranch' ? `Создать ветку в ${repo.name}?` : `Создать Pull Request в ${repo.name}?`, detail });
+        defaultId: 0, cancelId: 0, message: op === 'createBranch' ? `Создать ветку в ${repo.name}?` :
+        op === 'livePublish' ? `Опубликовать выбранные изменения в новой ветке ${repo.name}?` : `Создать Pull Request в ${repo.name}?`, detail });
       if (confirmation.response !== 1) return { canceled: true };
       if (!isCurrent()) throw new Error('Сеанс FHub завершён');
       args.confirm = true;

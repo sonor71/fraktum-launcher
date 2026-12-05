@@ -1,3 +1,4 @@
+import { handleLive, limitLive } from './live.mjs';
 import { branch, checked, commitSummary, diffFile, enc, Failure, filePath, githubApi,
   githubCredential, githubId, oauth, page, pullSummary, repoSummary, sha, uuid } from './api.mjs';
 
@@ -42,7 +43,7 @@ async function checkGrant(secret, user, purpose, value, receipt, now) {
   }
 }
 
-export function makeGitHubService({ admin, authenticate, settings, fetcher = fetch, now = Date.now }) {
+export function makeGitHubService({ admin, authenticate, settings, fetcher = fetch, now = Date.now, Y }) {
   const { clientId, clientSecret, sessionKey, webhookSecret } = settings;
   const repositories = () => admin.from('fhub_github_repositories');
   const links = () => admin.from('fhub_github_task_links');
@@ -107,8 +108,10 @@ export function makeGitHubService({ admin, authenticate, settings, fetcher = fet
     if (!user || user.is_anonymous || !user.email_confirmed_at) throw new Failure(401, 'Войдите в FHub');
     const member = bodyError(await client.from('fhub_members').select('id').eq('id', user.id).eq('active', true).maybeSingle());
     if (!member) throw new Failure(403, 'Доступ к FHub отозван');
-    const input = JSON.parse(new TextDecoder().decode(await readBody(request, 32000)));
+    const input = JSON.parse(new TextDecoder().decode(await readBody(request, 380000)));
     const op = input.op;
+    if (typeof op === 'string' && op.startsWith('live')) limitLive(user.id,now());
+    else if (JSON.stringify(input).length > 32000) throw new Failure(413,'Запрос слишком большой');
     const project = input.project;
     const scope = async (write = false) => {
       const value = bodyError(await client.rpc('fhub_github_scope', { project: projectId(project) }).maybeSingle());
@@ -258,6 +261,13 @@ export function makeGitHubService({ admin, authenticate, settings, fetcher = fet
       return bodyError(await links().upsert({ project_id: project, task_id: input.task, repository_id: repo.id, kind: input.kind,
         target, revision: at }, { onConflict: 'task_id,repository_id,kind,target,revision' }).select('id').single());
     };
+
+    if (typeof op === 'string' && op.startsWith('live')) {
+      return handleLive({Y,admin,input,user,permissions,repo,get,now,checkTask:task,
+        write:(route,body) => api(base + route,{method:'POST',body}),
+        saveJournal:async (publication) => saveEvents(repo.id,[event('commit',publication.commit,publication.message,
+          (await api('/user')).login,new Date(now()).toISOString())])});
+    }
 
     switch (op) {
       case 'repo': return repo;

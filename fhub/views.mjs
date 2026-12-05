@@ -5,6 +5,7 @@ import {
 import { editEntry, editMember, showHistory } from './editors.mjs';
 import { area, badge, button, el, field, label, link, markdown, meter, muted, pane, row, select, simpleList, stack } from './ui.mjs';
 
+import { liveTaskActions } from './live-view.mjs';
 import { githubJournal, githubTaskPane } from './github-view.mjs';
 import { codexDialog, saveCodexResult, mentionPicker } from './collaboration.mjs';
 
@@ -122,7 +123,7 @@ export function showTask(hub, entry) {
       attrs.model && badge(attrs.model), attrs.prompt && el('pre', null, attrs.prompt),
       attrs.prompt && button('Копировать промт', () => hub.copy(attrs.prompt)),
       simpleList(linkedPrompts, (item) => entryButton(item, () => showAI(hub, item)), 'Нет связанных материалов')),
-    attachments(hub, entry), discussion(hub, entry), githubTaskPane(hub, entry),
+    attachments(hub, entry), discussion(hub, entry), githubTaskPane(hub, entry), liveTaskActions(hub, entry),
     row(button('История', () => showHistory(hub, entry)),
       button('Контекст для Codex', () => codexDialog(hub, entry)),
       writable && button('Результат Codex', () => saveCodexResult(hub, entry)),
