@@ -50,6 +50,7 @@
       "!node_modules/.bin",
       "!**/*.map",
       "!supabase/**/*",
+      "!infra/**/*",
       "!tests/**/*",
       "!scripts/**/*",
       "!launcher.config.json",

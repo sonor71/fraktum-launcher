@@ -28,16 +28,35 @@ window.mic=async()=>{
   streams.set('microphone',stream);
   await mesh.setTrack('microphone',stream.getAudioTracks()[0]);
 };
+window.camera=async()=>{
+  await command('mediaGrant',{kind:'camera'});
+  const stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+  streams.set('camera',stream);
+  await mesh.setTrack('camera',stream.getVideoTracks()[0]);
+};
+window.remoteFullscreen=()=>[...incoming].find(([name,video])=>name.endsWith(':screen')&&video.videoWidth)?.[1].requestFullscreen();
 window.mute=()=>{streams.get('microphone').getAudioTracks()[0].enabled=false;};
 window.muted=()=>streams.get('microphone').getAudioTracks()[0].enabled===false;
 window.unauthorizedMic=async()=>navigator.mediaDevices.getUserMedia({audio:true}).then((stream)=>{stopStream(stream);return false;},()=>true);
 window.sources=()=>command('displaySources');
-window.share=async (catalog,item)=>{
-  await command('displayGrant',{token:catalog.token,source:item.id,audio:false});
-  const stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:15}});
+window.prepare=(catalog,item)=>command('displayGrant',{token:catalog.token,source:item.id,audio:false});
+window.share=()=>navigator.mediaDevices.getDisplayMedia({video:{frameRate:15}}).then(async(stream)=>{
   stopStream(streams.get('screen'));streams.set('screen',stream);
   await mesh.setTrack('screen',stream.getVideoTracks()[0]);
   return stream.getVideoTracks()[0].getSettings();
+}).catch((error)=>{throw new Error(error.name+': '+error.message);});
+window.captureButton=()=>{
+  document.getElementById('fixture-capture')?.remove();
+  const button=document.createElement('button');
+  button.id='fixture-capture';
+  button.textContent='Start fixture capture';
+  button.style='position:fixed;left:8px;top:8px;z-index:90';
+  button.onclick=()=>{
+    window.captureResult=window.share().then((settings)=>({settings}),error=>({error:error.message}));
+  };
+  document.body.append(button);
+  const rect=button.getBoundingClientRect();
+  return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2)};
 };
 window.video=()=>[...incoming].filter(([key,video])=>key.endsWith(':screen')&&video.videoWidth>0).map(([key,video])=>[key,video.videoWidth,video.videoHeight]);
 window.metrics=async()=>{

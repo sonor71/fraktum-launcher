@@ -310,10 +310,14 @@ function hardenSession() {
   });
 
   ses.setPermissionRequestHandler((contents, permission, callback, details) => {
-    callback(permission==='clipboard-read' || (permission==='media' && Boolean(fhub?.allowMedia(contents,details))));
+    callback(permission==='clipboard-read' || (permission==='media' && Boolean(fhub?.allowMedia(contents,details)))
+      || (permission==='display-capture' && Boolean(fhub?.checkDisplay(contents,details)))
+      || (permission==='fullscreen' && Boolean(fhub?.fullscreen(contents,details))));
   });
   ses.setPermissionCheckHandler((contents,permission,_origin,details)=>
-    permission==='clipboard-read' || (permission==='media' && Boolean(fhub?.checkMedia(contents,details))));
+    permission==='clipboard-read' || (permission==='media' && Boolean(fhub?.checkMedia(contents,details)))
+    || (permission==='display-capture' && Boolean(fhub?.checkDisplay(contents,details)))
+    || (permission==='fullscreen' && Boolean(fhub?.fullscreen(contents,details))));
   ses.setDisplayMediaRequestHandler((request,callback)=>{
     if (fhub) fhub.share(request,callback);
     else callback({});

@@ -51,6 +51,9 @@ function createComms({ dialog, getWindow, launcherFile, desktopCapturer, Notific
   function allowMedia(contents, details) {
     const grant=media;
     const types=details.mediaTypes;
+    // Electron 28 routes display requests through 'media' with no device types.
+    // The chosen source is released only by the separate, one-shot display handler.
+    if (Array.isArray(types) && types.length===0) return checkDisplay(contents,details);
     const frame=contents?.mainFrame;
     if (!grant || grant.expires<Date.now() || frame!==grant.frame || !details.isMainFrame || !isLauncher(frame,contents)
       || !Array.isArray(types) || types.length!==1 || types[0]!==grant.type) return false;
@@ -59,11 +62,19 @@ function createComms({ dialog, getWindow, launcherFile, desktopCapturer, Notific
   }
 
   function checkMedia(contents,details) {
+    if ((!details?.mediaType || details.mediaType==='unknown') && checkDisplay(contents,details)) return true;
     return Boolean(media && media.expires>Date.now() && details?.isMainFrame &&
       (!details.mediaType || details.mediaType==='unknown' || details.mediaType===media.type) &&
       contents?.mainFrame===media.frame && isLauncher(media.frame,contents));
   }
 
+  function checkDisplay(contents,details) {
+    return Boolean(display && display.expires>Date.now() && details?.isMainFrame &&
+      contents?.mainFrame===display.frame && isLauncher(display.frame,contents));
+  }
+  function fullscreen(contents,details) {
+    return Boolean(details?.isMainFrame && isLauncher(contents?.mainFrame,contents));
+  }
   function share(request, accept) {
     const grant=display;
     display=null;
@@ -72,7 +83,13 @@ function createComms({ dialog, getWindow, launcherFile, desktopCapturer, Notific
     accept({video:grant.source,...(request.audioRequested && grant.audio ? {audio:'loopback'} : {})});
   }
 
+  function throttle(state) {
+    const window=getWindow();
+    if (window && !window.isDestroyed()) window.webContents.setBackgroundThrottling?.(state);
+  }
+
   function clear({sameAccount}={}) {
+    throttle(true);
     media=null;
     display=null;
     catalog=null;
@@ -113,7 +130,8 @@ function createComms({ dialog, getWindow, launcherFile, desktopCapturer, Notific
     if (!input || typeof input!=='object' || Array.isArray(input) || JSON.stringify(input).length>30000) throw new Error('Некорректный запрос общения');
     const {op,...args}=input;
     if (rpcOps.has(op)) return call(session,op,args);
-    if (op==='captureClear') {media=null;display=null;catalog=null;return true;}
+    if (op==='captureClear') {media=null;display=null;catalog=null;throttle(true);return true;}
+    if (op==='displayCancel') {display=null;catalog=null;return true;}
     if (op==='uploadCancel') {
       transfers.get(args.transfer)?.abort();
       return true;
@@ -184,6 +202,7 @@ function createComms({ dialog, getWindow, launcherFile, desktopCapturer, Notific
     await call(session,'media',context);
     if (!isCurrent() || !isLauncher(frame)) throw new Error('Сеанс FHub завершён');
     if (op==='ice') {
+      throttle(false);
       const stun=getConfig()?.fhub?.commsStun;
       const local=typeof stun==='string' && /^stuns?:[A-Za-z0-9.[\]:-]+$/.test(stun) ? [{urls:stun}] : [];
       const {data:servers,error}=await session.client.functions.invoke('fhub-comms-ice',{body:context,timeout:6000});
@@ -215,6 +234,6 @@ function createComms({ dialog, getWindow, launcherFile, desktopCapturer, Notific
     }
     throw new Error('Неизвестная операция общения');
   }
-  return {handle,clear,alert,allowMedia,checkMedia,share};
+  return {handle,clear,alert,allowMedia,checkMedia,checkDisplay,fullscreen,share};
 }
 module.exports={createComms,safeNativeFile,mediaContext};

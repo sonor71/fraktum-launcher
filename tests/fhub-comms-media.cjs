@@ -9,7 +9,9 @@ const fixture=path.join(__dirname,'fixtures','fhub-comms-media.html');
 const members=new Map();
 const auth={client:{rpc:async (name,{op})=>name==='fhub_comms'&&op==='media'?{data:{}}:{error:{message:'Unexpected fixture request'}}}};
 const sleep=(time)=>new Promise((resolve)=>setTimeout(resolve,time));
-app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+const displayOnly=process.argv.includes('--display-only');
+const audioOnly=process.argv.includes('--audio-only');
+if(!displayOnly)app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('autoplay-policy','no-user-gesture-required');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-features','WebRtcHideLocalIpsWithMdns');
@@ -39,8 +41,14 @@ app.whenReady().then(async()=>{
     window.webContents.on('console-message',(_event,level,message)=>{if(level>=2)console.error(id,message);});
     const permissions=createComms({dialog,desktopCapturer,Notification,getWindow:()=>window,launcherFile:fixture,getConfig:()=>({})});
     const session=window.webContents.session;
-    session.setPermissionCheckHandler((contents,permission,_origin,details)=>permission==='media'&&permissions.checkMedia(contents,details));
-    session.setPermissionRequestHandler((contents,permission,callback,details)=>callback(permission==='media'&&permissions.allowMedia(contents,details)));
+    session.setPermissionCheckHandler((contents,permission,_origin,details)=>
+      (permission==='media'&&permissions.checkMedia(contents,details)) ||
+      (permission==='display-capture'&&permissions.checkDisplay(contents,details)) ||
+      (permission==='fullscreen'&&permissions.fullscreen(contents,details)));
+    session.setPermissionRequestHandler((contents,permission,callback,details)=>callback(
+      (permission==='media'&&permissions.allowMedia(contents,details)) ||
+      (permission==='display-capture'&&permissions.checkDisplay(contents,details)) ||
+      (permission==='fullscreen'&&permissions.fullscreen(contents,details))));
     session.setDisplayMediaRequestHandler((request,callback)=>permissions.share(request,callback));
     members.set(id,{id,window,permissions});
     await window.loadFile(fixture);
@@ -50,26 +58,55 @@ app.whenReady().then(async()=>{
   const roster=ids.map((id)=>({member_id:id,device:id}));
   for(const id of ids) await run(id,`window.join(${JSON.stringify(id)},[])`);
   await Promise.all(ids.map((id)=>run(id,`window.joinMesh(${JSON.stringify(roster)})`)));
-  await Promise.all(ids.map((id)=>run(id,'window.mic()',true)));
-  await until(async()=>{
-    const participants=await Promise.all(ids.map((id)=>run(id,'window.metrics()')));
-    return participants.every((result)=>Object.keys(result).length===2 && Object.values(result).every((item)=>item.state==='connected'&&item.audio));
-  },'Three independent Electron peers did not exchange RTP audio');
-  await run('b','window.mute()');
-  assert.equal(await run('b','window.muted()'),true);
-  console.log('Three independent Electron peers connected, received audio RTP, mute changed track state, unauthorized microphone rejected.');
+  if(!displayOnly){
+    await Promise.all(ids.map((id)=>run(id,'window.mic()',true)));
+    await until(async()=>{
+      const participants=await Promise.all(ids.map((id)=>run(id,'window.metrics()')));
+      return participants.every((result)=>Object.keys(result).length===2 && Object.values(result).every((item)=>item.state==='connected'&&item.audio));
+    },'Three independent Electron peers did not exchange RTP audio');
+    await run('b','window.mute()');
+    assert.equal(await run('b','window.muted()'),true);
+    await run('a','window.camera()',true);
+    await until(async()=> {
+      const pair=await Promise.all(['b','c'].map((id)=>run(id,'window.metrics()')));
+      return pair.every((metrics)=>metrics.a?.video);
+    }, 'Both remote clients must decode fixture camera RTP');
+    console.log('Three independent Electron peers exchanged audio, decoded camera RTP, toggled mute and rejected unauthorized microphone.');
+  }
+  if(!audioOnly) {
+  members.get('a').window.show();
+  members.get('a').window.focus();
+  await until(()=>run('a','document.hasFocus()'),'Capture window never acquired focus');
   const sources=await run('a','window.sources()');
-  for(const source of ['window','screen']) {
-    const selected=sources.sources.find((item)=>source==='screen'?item.screen:!item.screen&&item.name.includes('FHub'));
+  console.log('Available fixture sources:', sources.sources.map(({name,id})=>({name,id})));
+  for(const source of ['screen','window']) {
+    const selected=sources.sources.find((item)=>source==='screen'?item.screen:!item.screen&&item.name.includes('separate')) ||
+      sources.sources.find((item)=>source==='window'&&!item.screen);
     assert(selected,'Missing '+source+' source');
-    const capture=await run('a',`window.share(${JSON.stringify({token:sources.token})},${JSON.stringify({id:selected.id})})`,true);
+    await run('a',`window.prepare(${JSON.stringify({token:sources.token})},${JSON.stringify({id:selected.id})})`);
+    const point=await run('a','window.captureResult=null;window.captureButton()');
+    const contents=members.get('a').window.webContents;
+    contents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});
+    contents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});
+    await until(()=>run('a','Boolean(window.captureResult)'),'Capture button did not receive user activation');
+    const outcome=await run('a','window.captureResult');
+    if(outcome.error)throw new Error(outcome.error);
+    const capture=outcome.settings;
     assert(capture.width>100 && capture.height>100);
+    assert.equal(capture.displaySurface,source==='screen'?'monitor':'window');
     await until(async()=> {
       const [b,c]=await Promise.all(['b','c'].map((id)=>run(id,'window.metrics()')));
       return b.a?.video && c.a?.video;
     },'Remote clients did not decode frames from '+source);
     console.log(`Captured ${source} ${capture.width}x${capture.height} through Electron, video decoded by both remote peers.`);
     Object.assign(sources,await run('a','window.sources()'));
+  }
+  members.get('b').window.focus();
+  await until(()=>run('b','document.hasFocus()'),'Remote view never acquired focus');
+  await run('b','window.remoteFullscreen()',true);
+  assert(await run('b','Boolean(document.fullscreenElement)'));
+  await run('b','document.exitFullscreen()');
+  console.log('Remote video entered and exited fullscreen.');
   }
   for(const id of ids){
     const stopped=await run(id,'window.stopAll()');

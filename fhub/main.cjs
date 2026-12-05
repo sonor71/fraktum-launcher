@@ -405,7 +405,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
     return output;
   });
 
-  return { clear, allowMedia:comms.allowMedia, checkMedia:comms.checkMedia, share:comms.share };
+  return { clear, allowMedia:comms.allowMedia, checkMedia:comms.checkMedia, checkDisplay:comms.checkDisplay, fullscreen:comms.fullscreen, share:comms.share };
 }
 
 module.exports = { registerFHub, filename, preview };

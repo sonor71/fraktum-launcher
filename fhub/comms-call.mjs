@@ -216,31 +216,50 @@ export class CallController {
     };
     target.addEventListener('change',refresh);
     refresh();
-    const start=button('Начать демонстрацию',()=>this.run(async()=>{
+    const stage=row();
+    const prepare=button('Подтвердить источник',()=>this.run(async()=>{
       if (!target.value || !this.active) return;
       const call=this.active;
-      await comms(this.hub,'displayGrant',{...this.args(),token:catalog.token,source:target.value,audio:sound.checked});
-      const [width,height,frameRate]=screenModes[quality.value];
-      const stream=await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:width},height:{ideal:height},
-        frameRate:{ideal:frameRate,max:frameRate}},audio:sound.checked});
-      if (this.active!==call) {stopStream(stream);return;}
-      stopStream(this.streams.get('screen'));
-      this.streams.set('screen',stream);
-      this.mode=quality.value;
-      const track=stream.getVideoTracks()[0];
-      track.contentHint='detail';
-      track.addEventListener('ended',()=>{if(this.streams.get('screen')===stream)this.stopCapture('screen');},{once:true});
-      if (this.mesh) this.mesh.mode=this.mode;
-      await this.mesh?.setTrack('screen',track);
-      await this.mesh?.setTrack('system',stream.getAudioTracks()[0]||null);
-      this.panel.querySelector('.fh-call-picker')?.remove();
-      this.updateTiles();this.renderControls();this.tick();
+      const mode=quality.value;
+      const shareAudio=sound.checked;
+      await comms(this.hub,'displayGrant',{...this.args(),token:catalog.token,source:target.value,audio:shareAudio});
+      if (this.active!==call || !stage.isConnected) return;
+      const [width,height,frameRate]=screenModes[mode];
+      target.disabled=true;quality.disabled=true;sound.disabled=true;
+      stage.replaceChildren(button('Начать демонстрацию',()=>{
+        // Chromium requires activation from this click, so call capture before awaiting anything.
+        const capture=navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:width},height:{ideal:height},
+          frameRate:{ideal:frameRate,max:frameRate}},audio:shareAudio});
+        void this.run(async()=>{
+          let stream;
+          try {stream=await capture;} catch(error) {
+            this.panel.querySelector('.fh-call-picker')?.remove();
+            throw error;
+          }
+          if (this.active!==call) {stopStream(stream);return;}
+          stopStream(this.streams.get('screen'));
+          this.streams.set('screen',stream);
+          this.mode=mode;
+          const track=stream.getVideoTracks()[0];
+          track.contentHint='detail';
+          track.addEventListener('ended',()=>{if(this.streams.get('screen')===stream)this.stopCapture('screen');},{once:true});
+          if (this.mesh) this.mesh.mode=this.mode;
+          await this.mesh?.setTrack('screen',track);
+          await this.mesh?.setTrack('system',stream.getAudioTracks()[0]||null);
+          this.panel.querySelector('.fh-call-picker')?.remove();
+          this.updateTiles();this.renderControls();this.tick();
+        });
+      },true),cancel());
     }),true,{disabled:!catalog.sources.length});
+    const cancel=()=>button('Отмена',()=>{
+      this.panel.querySelector('.fh-call-picker')?.remove();
+      void comms(this.hub,'displayCancel').catch(()=>{});
+    });
+    stage.append(prepare,cancel());
     this.panel.querySelector('.fh-call-picker')?.remove();
     this.panel.append(el('div',{class:'fh-call-picker'},stack(el('h3',null,'Источник демонстрации'),
       label('Экран или окно',target),preview,label('Запрашиваемое качество',quality),
-      el('label',null,sound,'Передать системный звук'),row(
-        start,button('Отмена',()=>this.panel.querySelector('.fh-call-picker')?.remove())))));
+      el('label',null,sound,'Передать системный звук'),stage)));
   }
 
   async stopCapture(kind) {

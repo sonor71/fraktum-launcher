@@ -1,0 +1,9 @@
+services:
+  turn:
+    image: coturn/coturn:4.7.0-r2
+    network_mode: host
+    command: ["-c", "/etc/coturn/fhub.conf"]
+    volumes:
+      - ./turnserver.conf:/etc/coturn/fhub.conf:ro
+      - ./certs:/etc/coturn/certs:ro
+    restart: unless-stopped
