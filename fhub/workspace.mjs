@@ -2,6 +2,7 @@ import { online, projectContext, roles } from './domain.mjs';
 import { ai, journal, knowledge, overview, projects, tasks, team, showTask, showPublication, showDocument, showAI, showMember } from './views.mjs';
 import { repositories, showVersions } from './repositories.mjs';
 import { notificationDialog, searchDialog, redactContext } from './collaboration.mjs';
+import { liveView, resetLive } from './live-view.mjs';
 import { resetGitHub } from './github-view.mjs';
 import { restoreNavigation, saveNavigation, workspaceError as errorText } from './preferences.mjs';
 import { badge, button, el, githubActions, githubRepositoryUrl, muted, pane, row, select, simpleList, stack } from './ui.mjs';
@@ -15,7 +16,7 @@ const gameButtons = [...document.querySelectorAll('#btnNovel, #btnCards')];
 const empty = () => ({ entries: [], members: [], grants: [], activity: [], timeline: [], attachmentNames: [], notifications: [], unread: 0, trash: [], fileLimit: 25 * 1024 * 1024 });
 const tabs = [
   ['overview', 'Обзор', '◈', overview], ['projects', 'Проекты', '◫', projects],
-  ['repositories', 'Репозитории', '⌘', repositories], ['tasks', 'Задачи', '▤', tasks],
+  ['repositories', 'Репозитории', '⌘', repositories], ['live', 'FHub Live', '◈', liveView], ['tasks', 'Задачи', '▤', tasks],
   ['journal', 'Журнал разработки', '≡', journal], ['knowledge', 'База знаний', '▣', knowledge],
   ['team', 'Команда', '◉', team], ['ai', 'AI-центр', '✦', ai], ['settings', 'Настройки', '⚙', settings],
 ];
@@ -238,7 +239,7 @@ async function refresh() {
         const oldProjects = new Set(data.entries.filter((entry) => entry.kind === 'project').map((entry) => entry.id));
         for (const entry of response.entries) if (entry.kind === 'project') oldProjects.delete(entry.id);
         const scopeChanged = oldProjects.size > 0 || own.role !== member.role;
-        if (scopeChanged) resetGitHub(hub);
+        if (scopeChanged) { resetGitHub(hub); resetLive(hub); }
         data = response;
         member = own;
         if (restorePending) {
@@ -425,6 +426,7 @@ function hide() {
 
 function reset() {
   resetGitHub(hub);
+  resetLive(hub);
   authVersion += 1;
   member = null;
   data = empty();

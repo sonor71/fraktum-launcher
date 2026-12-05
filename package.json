@@ -1,6 +1,6 @@
 {
   "name": "fraktum-launcher",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Fraktum Game Launcher",
   "main": "main.js",
   "author": "Fraktum Studio",
@@ -15,7 +15,12 @@
     "clean": "rimraf dist build",
     "test": "node --test tests/*.test.cjs",
     "build": "electron-builder --win --publish never",
-    "dist": "electron-builder --win --publish always"
+    "dist": "electron-builder --win --publish always",
+    "build:live": "node scripts/build-live-editor.cjs",
+    "prestart": "npm run build:live",
+    "predev": "npm run build:live",
+    "prebuild": "npm run build:live",
+    "predist": "npm run build:live"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.76.1",
@@ -27,7 +32,10 @@
   "devDependencies": {
     "electron": "^28.2.0",
     "electron-builder": "^24.13.3",
-    "rimraf": "^5.0.5"
+    "esbuild": "0.25.12",
+    "monaco-editor": "0.52.2",
+    "rimraf": "^5.0.5",
+    "yjs": "13.6.27"
   },
   "build": {
     "appId": "com.fraktum.launcher",

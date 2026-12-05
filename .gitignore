@@ -6,3 +6,4 @@ launcher.config.json
 .env.*
 supabase/.temp/
 supabase/.branches/
+fhub/generated/

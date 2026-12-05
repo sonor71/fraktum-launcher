@@ -2,8 +2,8 @@ name: FHub checks
 
 on:
   push:
-    branches: [fhub-alpha, fhub-stability, fhub-qol, fhub-github-integration]
-    paths-ignore: [FHUB_TEST_REPORT.md, FHUB_GITHUB_TEST_REPORT.md]
+    branches: [fhub-alpha, fhub-stability, fhub-qol, fhub-github-integration, fhub-live]
+    paths-ignore: [FHUB_TEST_REPORT.md, FHUB_GITHUB_TEST_REPORT.md, FHUB_LIVE_TEST_REPORT.md]
 
 permissions:
   contents: read
@@ -69,6 +69,7 @@ jobs:
           set +a
           psql "$DB_URL" -f tests/fhub-access.sql
           node tests/fhub-services.cjs
+          node tests/fhub-live-services.cjs
       - name: Show local service diagnostics
         if: failure()
         run: |
