@@ -122,6 +122,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
     if(invalidate){work={live:false,pending:false};runtime.clear();intelligence.clear();}
     const previous = connection;
     connection = undefined;
+    realtime={state:'offline',checkedAt:null};
     if (previous) {
       void previous.client.removeAllChannels().catch(() => {});
       if (!previous.sharedAuth) previous.client.auth.stopAutoRefresh();

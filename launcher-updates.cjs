@@ -54,6 +54,7 @@ function createUpdates({updater,dialog,getWindow,getWork,emit,log}) {
         if(result.response!==1)return {ok:false,canceled:true};
         if(getWindow()!==current||getWork().pending) return {ok:false,message:'Состояние лаунчера изменилось. Проверьте сохранение и повторите.'};
         await getWork().stopRuntime?.();
+        if(getWindow()!==current||getWork().pending) return {ok:false,message:'Появились несохранённые правки. Дождитесь серверного сохранения и повторите.'};
         updater.quitAndInstall();
         return {ok:true};
       }catch{log.warn('[Updates] restart failed');return {ok:false,message:'Не удалось перезапустить лаунчер.'};}

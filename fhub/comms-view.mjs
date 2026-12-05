@@ -132,7 +132,7 @@ class Communication {
       this.calls.offerIncoming(result.incoming,result.rooms,result.status);
       if(this.room){
         const selected=this.rooms.find((room)=>room.id===this.room.id);
-        if(!selected){this.room=null;this.items.clear();this.showEmpty('Доступ к переписке изменился');}
+        if(!selected){this.generation++;this.room=null;this.items.clear();this.showEmpty('Доступ к переписке изменился');}
         else {
           this.room=selected;
           if(this.root.isConnected || this.inline) await this.read(false);

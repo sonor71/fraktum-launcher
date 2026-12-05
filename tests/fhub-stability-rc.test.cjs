@@ -7,7 +7,7 @@ const {createUpdates}=require('../launcher-updates.cjs');
 
 test('only an explicit confirmed restart installs a downloaded update, with a second pending-draft check',async()=>{
   const updater=new EventEmitter();
-  let installs=0, cleanup=0, pending=false, answer=0, changeDuringConfirmation=false, detail;
+  let installs=0, cleanup=0, pending=false, answer=0, changeDuringConfirmation=false, changeDuringCleanup=false, detail;
   updater.quitAndInstall=()=>{installs++;};
   const window={isDestroyed:()=>false};
   const updates=createUpdates({updater,getWindow:()=>window,emit:()=>{},log:{warn(){}},
@@ -15,7 +15,7 @@ test('only an explicit confirmed restart installs a downloaded update, with a se
       detail=options.detail;
       pending=changeDuringConfirmation;
       return {response:answer};
-    }},getWork:()=>({live:true,pending,runtime:true,stopRuntime:async()=>{cleanup++;}})});
+    }},getWork:()=>({live:true,pending,runtime:true,stopRuntime:async()=>{cleanup++;if(changeDuringCleanup)pending=true;}})});
   assert.equal(updater.autoInstallOnAppQuit,false);
   assert.equal((await updates.install()).ok,false);
   updater.emit('update-downloaded',{version:'1.2.9',releaseNotes:'<p>Changes</p>'});
@@ -31,11 +31,16 @@ test('only an explicit confirmed restart installs a downloaded update, with a se
   assert.equal(installs,0);
   pending=false;
   changeDuringConfirmation=false;
+  changeDuringCleanup=true;
+  assert.equal((await updates.install()).ok,false);
+  assert.equal(installs,0);
+  pending=false;
+  changeDuringCleanup=false;
   assert.equal((await updates.install()).ok,true);
   assert.match(detail,/Live/);
   assert.match(detail,/Runtime/);
   assert.equal(installs,1);
-  assert.equal(cleanup,1);
+  assert.equal(cleanup,2);
 });
 
 test('update checks coalesce while in flight and errors expose no provider data',async()=>{
