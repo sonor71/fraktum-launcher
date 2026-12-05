@@ -116,14 +116,14 @@ function limits(settings,name,imageID){
     '--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--user=1000:1000','--pids-limit=96',
     '--cpus=1.5','--memory='+settings.memory+'m','--memory-swap='+settings.memory+'m','--ulimit','nofile=1024:1024',
     '--log-driver=none','--init','--tmpfs','/work:rw,nosuid,nodev,size=384m,uid=1000,gid=1000,mode=0700',
-    '--tmpfs','/tmp:rw,nosuid,nodev,size=96m,uid=1000,gid=1000,mode=0700','--workdir','/work',
+    '--tmpfs','/tmp:rw,nosuid,nodev,size=160m,uid=1000,gid=1000,mode=0700','--workdir','/work',
     '--env','TERM=xterm-256color','--env','HOME=/tmp','--env','NPM_CONFIG_CACHE=/tmp/npm-cache',
     '--env','NPM_CONFIG_USERCONFIG=/tmp/npm-user.conf','--env','NPM_CONFIG_GLOBALCONFIG=/tmp/npm-global.conf',
     '--env','FORCE_COLOR=1','--entrypoint','node',imageID,'-e','setTimeout(() => process.exit(0), Number(process.argv[1]))',String(settings.minutes*60000)];
 }
 
 const probe=`const f=require('node:fs');const read=x=>f.readFileSync('/sys/fs/cgroup/'+x,'utf8').trim();
-console.log(JSON.stringify({memory:read('memory.max'),swap:read('memory.swap.max'),cpu:read('cpu.max'),pids:read('pids.max'),uid:process.getuid()}));`;
+console.log(JSON.stringify({memory:read('memory.max'),swap:read('memory.swap.max'),cpu:read('cpu.max'),pids:read('pids.max'),uid:process.getuid(),arch:process.arch}));`;
 
 const writeFiles=`const f=require('node:fs'),path=require('node:path');
 let raw='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>raw+=x);process.stdin.on('end',()=>{
@@ -167,13 +167,17 @@ http.createServer((req,res)=>{
  }catch{res.writeHead(404).end('Not found');}
 }).listen(port,'127.0.0.1');`;
 
-function lockPackages(raw){
+function lockPackages(raw,platform){
   let lock;
   try{lock=JSON.parse(raw.toString('utf8'));}catch{throw new Error('Не удалось прочитать package-lock.json');}
   if(![2,3].includes(lock?.lockfileVersion)||!lock.packages||Array.isArray(lock.packages))throw new Error('Нужен npm package-lock версии 2 или 3');
   const found=new Map();
   for(const [name,entry] of Object.entries(lock.packages)){
     if(name==='')continue;
+    if(platform&&entry.optional){
+      const compatible=(values,value)=>!Array.isArray(values)||(!values.includes('!'+value)&&(values.includes(value)||values.every((item)=>item.startsWith('!'))));
+      if(!compatible(entry.os,'linux')||!compatible(entry.cpu,platform)||!compatible(entry.libc,'musl'))continue;
+    }
     if(!name.startsWith('node_modules/')||entry.link||typeof entry.resolved!=='string'||typeof entry.integrity!=='string')throw new Error('Runtime поддерживает только зависимости npm Registry с integrity');
     const url=new URL(entry.resolved);
     if(url.origin!=='https://registry.npmjs.org'||url.username||url.password||url.search||url.hash||!url.pathname.endsWith('.tgz')){
@@ -224,6 +228,7 @@ class Container{
     if(!/^sha256:[a-f0-9]{64}$/.test(inspected))throw new Error('Docker вернул недопустимый образ Runtime');
     await this.run(limits(this.settings,this.name,inspected),{timeout:35000});
     const result=JSON.parse(await this.exec(['node','-e',probe],{cwd:''}));
+    this.arch=result.arch;
     const [quota,period]=String(result.cpu).split(/\s+/).map(Number);
     if(result.uid!==1000 || Number(result.memory)>this.settings.memory*1048576||!Number(result.memory)
       || result.swap!=='0'|| !Number(result.pids)||Number(result.pids)>96||!(quota>0&&period>0&&quota/period<=1.5)){
@@ -250,7 +255,7 @@ class Container{
     await this.exec(['node','-e',writeFiles],{cwd:'',input:JSON.stringify({target,files,remove}),timeout:22000});
   }
   async install(lock){
-    const packages=lockPackages(lock);
+    const packages=lockPackages(lock,this.arch);
     let downloaded=0;
     for(const [index,[url,integrity]] of packages.entries()){
       const bytes=await archive(url,integrity,this.abort.signal,90*1024*1024-downloaded);

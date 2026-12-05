@@ -17,7 +17,7 @@ export function runtimeView(hub,{project,repository,room,root,markers,openFile,t
   const prefs=load();
   const persist=()=>{try{localStorage.setItem(configKey,JSON.stringify(prefs));}catch{/* Optional preference. */}};
   let state='stopped',plan,job='dev',hasPreview=false,destroyed=false,wide=false,zoom=1,orientation=false;
-  let section='console',viewport={width:1280,height:720},boundsKey='',tabID=null,terminalImport,filter='',kind='all',frame=0;
+  let section='console',viewport={width:1280,height:720},boundsKey='',zoomKey=null,tabID=null,terminalImport,filter='',kind='all',frame=0;
   let diagnostics=[],network=[],resultHistory=[],source='draft';
   const terminals=new Map();
   const wrap=el('section',{class:'fh-runtime-preview',hidden:true,'aria-label':'Предпросмотр Runtime'});
@@ -47,9 +47,15 @@ export function runtimeView(hub,{project,repository,room,root,markers,openFile,t
   }
   function applyPreview(){
     const dimensions=orientation?[viewport.height,viewport.width]:[viewport.width,viewport.height];
-    const maxWidth=stage.parentElement.clientWidth||viewport.width;
-    const maxHeight=wide?Math.max(240,window.innerHeight-118):Math.max(170,Math.min(390,Math.floor(window.innerHeight*.38)));
+    const maxWidth=Math.max(50,wrap.clientWidth-16);
+    const sidebar=wrap.closest('.fh-live-side');
+    const budget=sidebar?sidebar.clientHeight-viewHead.offsetHeight-25:390;
+    const maxHeight=wide?Math.max(110,innerHeight-118):Math.max(60,Math.min(390,budget));
     const ratio=Math.min(1,maxWidth/dimensions[0],maxHeight/dimensions[1]);
+    const effective=Math.max(.10,Math.min(2,Math.round(ratio*zoom*100)/100));
+    if(hasPreview&&effective!==zoomKey){
+      zoomKey=effective;void call('go',{action:'zoom',value:effective}).catch(()=>{zoomKey=null;});
+    }
     const [width,height]=dimensions.map((value)=>Math.floor(value*ratio));
     stage.style.width=width+'px';stage.style.height=height+'px';
     viewHead.querySelector('[data-size]')?.replaceChildren(dimensions[0]+' × '+dimensions[1]+' · область '+width+' × '+height);
@@ -99,8 +105,8 @@ export function runtimeView(hub,{project,repository,room,root,markers,openFile,t
       button('Поворот',()=>{orientation=!orientation;fit();}),
       button('Назад',run(()=>call('go',{action:'back'}))),button('Вперёд',run(()=>call('go',{action:'forward'}))),
       button('Обновить',run(()=>call('go',{action:'reload'}))),
-      button('−',run(async()=>{zoom=Math.max(.25,zoom-.1);await call('go',{action:'zoom',value:zoom});})),
-      button('+',run(async()=>{zoom=Math.min(2,zoom+.1);await call('go',{action:'zoom',value:zoom});})),
+      button('−',()=>{zoom=Math.max(.4,zoom-.1);fit();}),
+      button('+',()=>{zoom=Math.min(2,zoom+.1);fit();}),
       button('Полный экран',()=>{wide=!wide;wrap.classList.toggle('maximized',wide);fit();}),
       button('Скрыть',()=>{wide=false;wrap.classList.remove('maximized');togglePreview();}),
       el('small',{'data-size':'true'}));
@@ -296,7 +302,7 @@ export function runtimeView(hub,{project,repository,room,root,markers,openFile,t
       state=event.state;hasPreview=state==='running';placeholder.hidden=hasPreview;showControls();
       report(event.message||'');
       if(state==='running'){wrap.hidden=false;fit();}
-      else {boundsKey='';updateBounds();}
+      else {boundsKey='';zoomKey=null;updateBounds();}
     }
     if(event.type==='logs'){diagnostics.push(...event.items);diagnostics=diagnostics.slice(-450);}
     if(event.type==='network'){network.push(event.item);network=network.slice(-200);}

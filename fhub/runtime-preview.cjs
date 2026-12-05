@@ -127,7 +127,7 @@ class PreviewProxy{
     try{
       return await new Promise((resolve)=>{
         const request=http.get(this.origin+'/',{headers:{'x-fhub-preview':this.key},timeout:600,agent:false},(response)=>{
-          response.resume();resolve(response.statusCode!==502&&response.statusCode!==503);
+          response.resume();resolve(response.statusCode>=200&&response.statusCode<400);
         });
         request.on('error',()=>resolve(false));request.on('timeout',()=>request.destroy());
       });
@@ -182,6 +182,7 @@ function createPreview({BrowserView,session,window,proxy,emit}){
     try {
       await profile.setProxy({mode:'fixed_servers',proxyRules:'http=127.0.0.1:1;https=127.0.0.1:1',
         proxyBypassRules:'<-loopback>;127.0.0.1:'+proxy.port});
+      await contents.loadURL('about:blank');
       contents.debugger.attach('1.3');
       await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument',{source:
         `for(const name of ['RTCPeerConnection','webkitRTCPeerConnection','WebTransport']) {
@@ -189,7 +190,7 @@ function createPreview({BrowserView,session,window,proxy,emit}){
         }`});
       await contents.loadURL(proxy.origin);
     } catch (error) {
-      if(!contents.isDestroyed()) emit({type:'log',source:'browser',level:'error',text:'Не удалось запустить изолированный предпросмотр'});
+      if(!contents.isDestroyed()) emit({type:'log',source:'browser',level:'error',text:'Не удалось запустить изолированный предпросмотр · '+String(error.message).slice(0,200)});
     }
   })();
   return {

@@ -6,8 +6,8 @@
 .fh-runtime-preview.maximized {position:fixed;inset:8px;z-index:28;display:flex;align-items:center;flex-direction:column;justify-content:center;max-width:none;}
 .fh-runtime-view-controls {font-size:11px;padding-bottom:5px;width:100%;}
 .fh-runtime-view-controls button {padding:3px 6px;}
-.fh-runtime-stage {background:#0d141e;min-width:0;min-height:145px;margin-inline:auto;max-width:100%;border-radius:4px;overflow:hidden;}
-.fh-runtime-placeholder {display:grid;place-items:center;min-height:145px;text-align:center;padding:8px;}
+.fh-runtime-stage {background:#0d141e;min-width:0;min-height:45px;margin-inline:auto;max-width:100%;border-radius:4px;overflow:hidden;}
+.fh-runtime-placeholder {display:grid;place-items:center;min-height:45px;text-align:center;padding:8px;}
 .fh-runtime-dock {background:#121923;border:1px solid #29394e;border-radius:6px;min-width:0;height:var(--runtime-dock,245px);
   display:grid;grid-template-rows:auto auto auto minmax(0,1fr) auto;overflow:hidden;padding:5px;}
 .fh-runtime-dock [hidden],.fh-runtime-dock[hidden],.fh-runtime-preview[hidden] {display:none!important;}

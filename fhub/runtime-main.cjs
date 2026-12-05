@@ -115,7 +115,11 @@ function createRuntime({dialog,BrowserView,session,getWindow,query,getCurrent,em
     event(run,{type:'state',state,message:run.message,id:run.id,version:run.version,base:run.base,branch:run.branch,job:run.job});
   }
   function log(run,level,text,source='process',extras={}){
-    const payload={type:'log',source,level,text:cleanLog(text,Object.values(run.settings.env)).slice(0,6000),at:Date.now(),...extras};
+    const message=cleanLog(text,Object.values(run.settings.env)).slice(0,6000);
+    const span=message.match(/(?:^|\s)(?:\/work\/)?([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)(?:\(|:)([1-9][0-9]{0,6})(?:[,.:)])/m);
+    const located=span && [span[1],run.settings.cwd+'/'+span[1]].find((path)=>run.files.has(path));
+    const payload={type:'log',source,level,text:message,at:Date.now(),
+      ...(located?{path:located,line:Number(span[2])}:{}),...extras};
     run.logs.push(payload);if(run.logs.length>500)run.logs.shift();
     run.output.push(payload);
     if(!run.logTimer)run.logTimer=setTimeout(()=>{
@@ -286,7 +290,7 @@ function createRuntime({dialog,BrowserView,session,getWindow,query,getCurrent,em
       else {
         const flags=run.job==='dev'&&run.detected.types.includes('Vite')&&/^vite(?:\s|$)/.test(run.detected.scripts[script])?
           ['--','--host','127.0.0.1','--port',String(run.settings.port),'--strictPort']:[];
-        attachProcess(run,run.container.process(['npm','run',script,...flags]));
+        attachProcess(run,run.container.process(['npm','--ignore-scripts','run',script,...flags]));
       }
       if(run.job!=='dev')return;
       for(let attempt=0;attempt<65&&active===run;attempt++){
@@ -354,7 +358,7 @@ function createRuntime({dialog,BrowserView,session,getWindow,query,getCurrent,em
         case 'go':{
           const value=input.value;
           if(!['reload','back','forward','zoom','open'].includes(input.action)||
-            (input.action==='zoom'&&(!Number.isFinite(value)||value<0.25||value>2))||
+            (input.action==='zoom'&&(!Number.isFinite(value)||value<0.10||value>2))||
             (input.action==='open'&&(typeof value!=='string'||value.length>240||!value.startsWith('/')||value.startsWith('//')||value.includes('\\')))){
             throw new Error('Некорректное действие предпросмотра');
           }
