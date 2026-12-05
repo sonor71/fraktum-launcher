@@ -1,0 +1,42 @@
+# Overlay for the upstream Supabase Compose revision listed in FHUB_DEPLOYMENT_PLAN.md.
+name: fraktum-fhub
+services:
+  studio:
+    container_name: !reset null
+  api-gw:
+    container_name: !reset null
+    ports: !override
+      - "127.0.0.1:${FHUB_GATEWAY_PORT:-18443}:8000/tcp"
+  auth:
+    container_name: !reset null
+  rest:
+    container_name: !reset null
+  realtime:
+    container_name: realtime-dev.fraktum-fhub-realtime
+    networks:
+      default:
+        aliases:
+          - realtime-dev.supabase-realtime
+  storage:
+    container_name: !reset null
+  imgproxy:
+    container_name: !reset null
+  meta:
+    container_name: !reset null
+  functions:
+    container_name: !reset null
+    environment:
+      FHUB_PUBLIC_URL: ${SUPABASE_PUBLIC_URL}
+      FHUB_LAUNCHER_AUTH_URL: ${FHUB_LAUNCHER_AUTH_URL:-}
+      FHUB_LAUNCHER_AUTH_PUBLIC_KEY: ${FHUB_LAUNCHER_AUTH_PUBLIC_KEY:-}
+      FHUB_GITHUB_CLIENT_ID: ${FHUB_GITHUB_CLIENT_ID:-}
+      FHUB_GITHUB_CLIENT_SECRET: ${FHUB_GITHUB_CLIENT_SECRET:-}
+      FHUB_GITHUB_SESSION_KEY: ${FHUB_GITHUB_SESSION_KEY:-}
+      FHUB_GITHUB_WEBHOOK_SECRET: ${FHUB_GITHUB_WEBHOOK_SECRET:-}
+      FHUB_COMMS_TURN_URLS: ${FHUB_COMMS_TURN_URLS:-}
+      FHUB_COMMS_TURN_SECRET: ${FHUB_COMMS_TURN_SECRET:-}
+  db:
+    container_name: !reset null
+  supavisor:
+    container_name: !reset null
+    ports: !override []
