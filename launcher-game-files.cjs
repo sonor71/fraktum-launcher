@@ -68,4 +68,9 @@ function redirectHeaders(origin,target,headers) {
   return new URL(origin).origin===new URL(target).origin?headers:{};
 }
 
-module.exports={installGameArchive,entryFile,isInside,redirectHeaders};
+function githubCredentials(url,headers) {
+  const target=new URL(url);
+  return target.protocol==='https:'&&['github.com','api.github.com'].includes(target.host)?headers:{};
+}
+
+module.exports={installGameArchive,entryFile,isInside,redirectHeaders,githubCredentials};

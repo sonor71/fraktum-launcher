@@ -8,7 +8,7 @@ const https = require('https');
 const http = require('http');
 const { URL, fileURLToPath } = require('url');
 const { spawn } = require('child_process');
-const { installGameArchive,isInside,redirectHeaders } = require('./launcher-game-files.cjs');
+const { installGameArchive,isInside,redirectHeaders,githubCredentials } = require('./launcher-game-files.cjs');
 const { createUpdates } = require('./launcher-updates.cjs');
 const { registerFHub } = require('./fhub/main.cjs');
 
@@ -339,7 +339,7 @@ function httpsGet(url, { headers = {}, timeoutMs = 60000 } = {}) {
     }, (res) => resolve(res));
 
     req.on('timeout', () => {
-      req.destroy(new Error(`Request timeout: ${url}`));
+      req.destroy(new Error('Request timeout'));
     });
     req.on('error', reject);
   });
@@ -488,11 +488,8 @@ async function getLatestCardGameRelease() {
   // ZIP must contain built web files with index.html at archive root.
   // Private GitHub release links return 404 unless the token is passed.
   if (cfg.directZipUrl) {
-    const directHeaders = {};
-    if (cfg.githubToken && ['github.com','api.github.com'].includes(new URL(cfg.directZipUrl).hostname)) {
-      directHeaders.Authorization = `Bearer ${cfg.githubToken}`;
-      directHeaders.Accept = 'application/octet-stream';
-    }
+    const directHeaders = cfg.githubToken ?
+      githubCredentials(cfg.directZipUrl,{Authorization:`Bearer ${cfg.githubToken}`,Accept:'application/octet-stream'}) : {};
 
     return {
       tag: cfg.directZipVersion || cfg.releaseTag || 'manual',
@@ -516,7 +513,7 @@ async function getLatestCardGameRelease() {
 
   let release;
   try {
-    release = await fetchJson(endpoint, { headers });
+    release = await fetchJson(endpoint, { headers:githubCredentials(endpoint,headers) });
   } catch (error) {
     throw makeGitHubError(error, cfg);
   }
@@ -557,8 +554,8 @@ async function getLatestCardGameRelease() {
     name: String(asset.name || 'fraktum-game.zip'),
     url: primaryUrl,
     fallbackUrl,
-    downloadHeaders,
-    fallbackHeaders: downloadHeaders,
+    downloadHeaders: githubCredentials(primaryUrl,downloadHeaders),
+    fallbackHeaders: fallbackUrl ? githubCredentials(fallbackUrl,downloadHeaders) : {},
     size: Number(asset.size || 0),
     publishedAt: release.published_at || null,
     source: endpoint,

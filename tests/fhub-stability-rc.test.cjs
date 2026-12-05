@@ -107,10 +107,13 @@ test('card game installer preserves the current build on failure and stages a co
 });
 
 test('launcher downloads only keep credential headers on same-origin redirects',()=>{
-  const {redirectHeaders}=require('../launcher-game-files.cjs');
+  const {redirectHeaders,githubCredentials}=require('../launcher-game-files.cjs');
   const origin='https://api.github.com/repos/studio/game';
   const headers={authorization:'mock', 'PrIvAtE-ToKeN':'mock', cookie:'mock'};
   assert.deepEqual(redirectHeaders(origin,'https://api.github.com/another',headers),headers);
   assert.deepEqual(redirectHeaders(origin,'https://release-assets.githubusercontent.com/file',headers),{});
   assert.deepEqual(redirectHeaders(origin,'https://api.github.com:8443/path',headers),{});
+  assert.deepEqual(githubCredentials(origin,headers),headers);
+  assert.deepEqual(githubCredentials('https://localhost:9000/private',headers),{});
+  assert.deepEqual(githubCredentials('https://api.github.com:8443/path',headers),{});
 });
