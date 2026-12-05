@@ -252,3 +252,9 @@
     to { opacity: 1; transform: translateY(0) }
   }
 }
+
+.fh-view-enter { animation: fh-view-in 130ms ease-out; }
+@keyframes fh-view-in { from { opacity: .8; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .fh-view-enter, .fh-dialog, .fh-message { animation: none !important; transition: none !important; }
+}

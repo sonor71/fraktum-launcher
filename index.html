@@ -130,6 +130,15 @@
         <button id="btnFHub" class="nav-btn" hidden>FHub</button>
       </nav>
       <div class="side-note" id="launcherVersion">Fraktum Launcher</div>
+      <button id="launcherUpdates" class="nav-btn" type="button">Обновления</button>
+      <dialog id="launcherUpdateDialog" class="fh-dialog">
+        <header><h2>Обновления лаунчера</h2><form method="dialog"><button class="fh-button">Закрыть</button></form></header>
+        <div class="fh-dialog-body">
+          <p id="launcherUpdateStatus" role="status"></p><pre id="launcherUpdateNotes" class="fh-int-preview" hidden></pre>
+          <div class="fh-row"><button id="launcherUpdateCheck" class="fh-button" type="button">Проверить</button>
+          <button id="launcherUpdateInstall" class="fh-button primary" type="button" hidden>Установить и перезапустить</button></div>
+        </div>
+      </dialog>
     </aside>
 
     <!-- MAIN -->
@@ -1283,5 +1292,6 @@
   })();
   </script>
   <script type="module" src="./fhub/workspace.mjs"></script>
+  <script type="module" src="./launcher-updates.mjs"></script>
 </body>
 </html>

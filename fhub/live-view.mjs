@@ -1,3 +1,4 @@
+import { paintIfChanged } from './stability.mjs';
 import { intelligencePanel } from './intelligence-view.mjs';
 import { safeContextPath } from './intelligence-domain.mjs';
 import { area, badge, button, el, field, label, link, markdown, muted, pane, row, select, simpleList, stack } from './ui.mjs';
@@ -41,10 +42,24 @@ export function liveTaskActions(hub, task) {
   return box;
 }
 
+export function activeLiveProject(hub) {
+  const view=screens.get(hub);
+  return view?.active() ? view.project : null;
+}
+
 export function liveView(hub) {
   const old = screens.get(hub);
   const target = requested.get(hub);
   const project = hub.project(hub.projectId);
+  if (old?.active()) {
+    if (old.project===project?.id) {
+      if(target) { requested.delete(hub); old.openTarget(target); }
+      old.resume();
+      return old.root;
+    }
+    return pane('FHub Live',muted('На другом проекте уже открыта рабочая сессия.'),
+      button('Вернуться в рабочую сессию',()=>hub.go('live',old.project),true));
+  }
   if (!project) {
     old?.dispose();
     screens.delete(hub);
@@ -101,10 +116,14 @@ function createScreen(hub, project, target) {
   let published;
   let elapsed = 0;
   let epoch = 0;
+  let lastVisiblePoll = 0;
+  let tabsSignature = '';
+  let rightSignature = '';
+  let activitySignature = '';
   center.append(tabs, host, preview);
   root.append(lobby);
   const manager = () => ['owner','admin'].includes(hub.member?.role) && hub.canWrite(projectId);
-  const valid = () => alive && hub.member?.id===account && hub.projectId===projectId;
+  const valid = () => alive && hub.member?.id===account;
   const call = (op, args = {}) => command(hub,op,{project:projectId,repository:repo?.id,session:room?.id,...args});
   const handle = (run) => async (...args) => {
     try { await run(...args); }
@@ -116,7 +135,17 @@ function createScreen(hub, project, target) {
     }
   };
 
+  function reportActivity() {
+    const live=Boolean(room);
+    const pending=live&&[...documents.values()].some((item)=>item.flight||item.pending.length);
+    const signature=`${live}:${Boolean(pending)}`;
+    if(signature===activitySignature)return;
+    activitySignature=signature;
+    void hub.command('workState',{live,pending:Boolean(pending)}).catch(()=>{if(activitySignature===signature)activitySignature='';});
+  }
+
   function updateStatus() {
+    reportActivity();
     const current = editor?.getPosition();
     const waiting = [...documents.values()].some((item) => item.flight || item.pending.length);
     replace(status,
@@ -256,7 +285,9 @@ function createScreen(hub, project, target) {
   function schedule() {
     clearInterval(timer);
     timer=setInterval(() => {
-      if (root.isConnected && !root.closest('[hidden]')) void tick();
+      const visible=root.isConnected&&!root.closest('[hidden]');
+      const unsent=[...documents.values()].some((item)=>item.pending.length||item.flight);
+      if (visible||unsent||Date.now()-lastVisiblePoll>=9000) void tick();
     },1800);
   }
 
@@ -466,10 +497,10 @@ function createScreen(hub, project, target) {
     if (payload===document.savedState) return document.storing;
     if (payload.length>liveLimit) {fault='Пакет превысил лимит. Скопируйте изменения перед закрытием';return document.storing;}
     document.savedState=payload;
-    const session=room?.id;
+    const session=room?.id, repository=repo?.id;
     document.storing=document.storing.catch(()=>{}).then(async() => {
-      if (!valid() || room?.id!==session) return;
-      const saved=await call('liveOutboxPut',{document:document.row.id,payload});
+      if (hub.member?.id!==account || !session) return;
+      const saved=await command(hub,'liveOutboxPut',{project:projectId,repository,session,document:document.row.id,payload});
       if (valid()) localPersistence=saved.persistent;
     }).catch((error)=>{
       if (document.savedState===payload) document.savedState=null;
@@ -478,9 +509,11 @@ function createScreen(hub, project, target) {
     return document.storing;
   }
   function showTabs() {
-    replace(tabs,...[...documents.values()].map((item)=>
+    const signature=JSON.stringify([active?.row.id,previewPath,[...documents.values()].map((item)=>
+      [item.row.id,item.row.path,Boolean(item.pending.length||item.flight)])]);
+    tabsSignature=paintIfChanged(tabsSignature,signature,()=>replace(tabs,...[...documents.values()].map((item)=>
       el('div',{class:item===active?'active':''},button((item.pending.length||item.flight?'● ':'')+leaf(item.row.path),()=>activate(item),false,{title:item.row.path}),
-        button('×',()=>close(item),false,{'aria-label':'Закрыть '+item.row.path}))),previewPath && badge(leaf(previewPath)));
+        button('×',()=>close(item),false,{'aria-label':'Закрыть '+item.row.path}))),previewPath && badge(leaf(previewPath))));
   }
 
   async function flush(document) {
@@ -507,6 +540,7 @@ function createScreen(hub, project, target) {
     const still=()=>valid() && room?.id===session;
     busy=true;
     const before=Date.now();
+    lastVisiblePoll=before;
     try {
       const sample=() => call('livePoll',{client,docs:[...documents.values()].map((item)=>({id:item.row.id,version:item.version})),
         cursor:relativeCursor(Y,active,editor.getSelection())});
@@ -526,7 +560,9 @@ function createScreen(hub, project, target) {
       editor.updateOptions({readOnly:!writable || Boolean(active?.row.deleted)});
       if (changedTree || rightsChanged) showTree();
       showCursors();
-      showRight();
+      const signature=JSON.stringify([writable,active?.row.id,active?.version,active?.row.path,
+        partners.map(({member_id,client_id,cursor_data})=>[member_id,client_id,cursor_data?.path])]);
+      rightSignature=paintIfChanged(rightSignature,signature,showRight);
       let saved=false;
       for (const document of documents.values()) {
         if (!still()) return;
@@ -774,6 +810,7 @@ function createScreen(hub, project, target) {
     runtime?.dispose();runtime=null;
     assistant?.dispose();assistant=null;assistantOpen=false;assistantHost.replaceChildren();hidden(assistantHost,true);
     room=null;
+    reportActivity();
     epoch++;
     clearInterval(timer);
     editor?.dispose();
@@ -788,6 +825,15 @@ function createScreen(hub, project, target) {
     root.classList.remove('fullscreen');
   }
   queueMicrotask(()=>{if(valid())void loadLobby();});
-  return {project:projectId,root,resume(){ if(room) requestAnimationFrame(()=>{editor?.layout();runtime?.apply();}); },
+  return {project:projectId,root,active:()=>Boolean(room),openTarget(target){
+    if(target.file && target.file.repository_id!==repo?.id) {
+      fault='Связанный файл находится в другом репозитории. Завершите текущую сессию перед его открытием.';
+      updateStatus();
+      return;
+    }
+    selectedTask=target.task;
+    showRight();
+    if(target.file)void handle(open)(target.file.target);
+  },resume(){ if(room) requestAnimationFrame(()=>{editor?.layout();runtime?.apply();}); },
     dispose(){alive=false;shut();root.replaceChildren();}};
 }

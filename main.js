@@ -6,8 +6,10 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 const http = require('http');
-const { URL } = require('url');
+const { URL, fileURLToPath } = require('url');
 const { spawn } = require('child_process');
+const { installGameArchive,isInside,redirectHeaders,githubCredentials } = require('./launcher-game-files.cjs');
+const { createUpdates } = require('./launcher-updates.cjs');
 const { registerFHub } = require('./fhub/main.cjs');
 
 // Russia/unstable-provider hardening: Electron/Chromium can break on HTTP/2/QUIC
@@ -43,8 +45,7 @@ try {
 let autoUpdater = null;
 try {
   ({ autoUpdater } = require('electron-updater'));
-  autoUpdater.logger = log;
-  if (autoUpdater.logger?.transports?.file) autoUpdater.logger.transports.file.level = 'info';
+  autoUpdater.logger = null; // Only the bounded update events below reach the application log.
   log.info('[Updater] electron-updater initialized');
 } catch (e) {
   log.warn('[Updater] electron-updater unavailable:', String(e?.message || e));
@@ -53,14 +54,9 @@ try {
 const isMac = process.platform === 'darwin';
 const isWin = process.platform === 'win32';
 let mainWin = null;
+const updates=createUpdates({updater:app.isPackaged?autoUpdater:null,dialog,log,getWindow:()=>mainWin,
+  getWork:()=>fhub?.activity()||{},emit:(value)=>sendToRenderer('update:status',value)});
 let fhub;
-let extractZip = null;
-try {
-  extractZip = require('extract-zip');
-} catch (_e) {
-  extractZip = null;
-}
-
 const userDir = app.getPath('userData');
 const cfgFile = path.join(userDir, 'config.json');
 const savesDir = path.join(userDir, 'saves');
@@ -73,6 +69,7 @@ const CARD_GAME_ASSET_RE = /^fraktum-game-v[0-9][a-zA-Z0-9._-]*\.zip$/i;
 const cardGameDir = path.join(gamesDir, 'fraktum-card-game');
 const cardGameZip = path.join(cardGameDir, 'fraktum-game.zip');
 const cardGameExtractDir = path.join(cardGameDir, 'current');
+let cardGameInstall;
 let cardGameServer = null;
 let cardGameServerUrl = null;
 
@@ -295,8 +292,7 @@ function createWindow() {
   });
 
   if (app.isPackaged && autoUpdater) {
-    setupAutoUpdate();
-    safeCheckForUpdates();
+    void updates.check();
   }
 }
 
@@ -324,70 +320,6 @@ function hardenSession() {
   });
 }
 
-function setupAutoUpdate() {
-  if (!autoUpdater) return;
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-
-  autoUpdater.removeAllListeners();
-
-  autoUpdater.on('checking-for-update', () => {
-    log.info('[Updater] checking');
-    sendToRenderer('update:status', { state: 'checking' });
-  });
-
-  autoUpdater.on('update-downloaded', (info) => {
-  log.info('[Updater] downloaded', info);
-  sendToRenderer('update:status', { state: 'downloaded', version: info?.version || null });
-
-  try {
-    const res = dialog.showMessageBoxSync(mainWin, {
-      type: 'question',
-      buttons: ['Перезапустить сейчас', 'Позже'],
-      defaultId: 0,
-      cancelId: 1,
-      message: `Доступна новая версия ${info?.version || ''}. Установить сейчас?`
-    });
-
-    if (res === 0) {
-      autoUpdater.quitAndInstall();
-    }
-  } catch (e) {
-    log.error('[Updater] update dialog failed', e);
-  }
-});
-
-  autoUpdater.on('update-not-available', () => {
-    log.info('[Updater] none');
-    sendToRenderer('update:status', { state: 'none' });
-  });
-
-  autoUpdater.on('download-progress', (p) => {
-    sendToRenderer('update:progress', {
-      percent: Math.round(p.percent || 0),
-      transferred: p.transferred || 0,
-      total: p.total || 0,
-    });
-  });
-
-  autoUpdater.on('error', (err) => {
-    log.error('[Updater] error', err);
-    sendToRenderer('update:status', { state: 'error', error: String(err?.message || err) });
-  });
-}
-
-async function safeCheckForUpdates() {
-  if (!autoUpdater) return { ok: false, reason: 'updater-disabled' };
-  try {
-    await autoUpdater.checkForUpdates();
-    return { ok: true };
-  } catch (e) {
-    log.error('[Updater] check failed', e);
-    sendToRenderer('update:status', { state: 'error', error: String(e?.message || e) });
-    return { ok: false, error: String(e?.message || e) };
-  }
-}
-
 function sendToRenderer(channel, payload) {
   if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(channel, payload);
 }
@@ -399,7 +331,7 @@ function httpsGet(url, { headers = {}, timeoutMs = 60000 } = {}) {
       agent: downloadAgent,
       highWaterMark: 1024 * 1024,
       headers: {
-        'User-Agent': 'FraktumLauncher/1.1.7',
+        'User-Agent': 'FraktumLauncher/'+app.getVersion(),
         Accept: 'application/vnd.github+json, application/json, */*',
         ...headers,
       },
@@ -407,25 +339,26 @@ function httpsGet(url, { headers = {}, timeoutMs = 60000 } = {}) {
     }, (res) => resolve(res));
 
     req.on('timeout', () => {
-      req.destroy(new Error(`Request timeout: ${url}`));
+      req.destroy(new Error('Request timeout'));
     });
     req.on('error', reject);
   });
 }
 
-async function fetchJson(url, { headers = {} } = {}) {
+async function fetchJson(url, { headers = {}, redirects = 0 } = {}) {
+  if(redirects>8||new URL(url).protocol!=='https:')throw new Error('Недопустимый редирект GitHub');
   const res = await httpsGet(url, { headers });
   if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-    return fetchJson(res.headers.location, { headers });
+    res.resume();
+    const next=new URL(res.headers.location,url).href;
+    return fetchJson(next,{headers:redirectHeaders(url,next,headers),redirects:redirects+1});
   }
   const chunks = [];
   for await (const chunk of res) chunks.push(chunk);
   const body = Buffer.concat(chunks).toString('utf8');
   if (res.statusCode !== 200) {
-    const err = new Error(`GitHub API failed: HTTP ${res.statusCode} ${body.slice(0, 300)}`);
+    const err = new Error(`GitHub API failed: HTTP ${res.statusCode}`);
     err.statusCode = res.statusCode;
-    err.body = body;
-    err.url = url;
     throw err;
   }
   return JSON.parse(body);
@@ -444,7 +377,7 @@ function downloadToFile(url, destination, { onProgress, headers = {}, redirectCo
 
     const target = new URL(url);
     const requestHeaders = {
-      'User-Agent': 'FraktumLauncher/1.1.7',
+      'User-Agent': 'FraktumLauncher/'+app.getVersion(),
       Accept: 'application/octet-stream, application/json, */*',
       ...headers,
     };
@@ -457,23 +390,12 @@ function downloadToFile(url, destination, { onProgress, headers = {}, redirectCo
     }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        const nextUrl = new URL(res.headers.location, url).toString();
-        const nextHost = new URL(nextUrl).hostname;
-        const currentHost = target.hostname;
-        const nextHeaders = { ...headers };
-
-        // GitHub private release assets usually redirect to a signed CDN URL.
-        // The signed URL already contains access data. Authorization on the CDN
-        // host can slow down or break the download on some VPN/proxy routes.
-        if (nextHost !== currentHost) {
-          delete nextHeaders.Authorization;
-          delete nextHeaders.authorization;
-          if (nextHeaders.Accept === 'application/octet-stream') delete nextHeaders.Accept;
-        }
-
+        let nextUrl;
+        try {nextUrl=new URL(res.headers.location,url).href;}
+        catch {reject(new Error('Некорректный адрес перенаправления'));return;}
         downloadToFile(nextUrl, destination, {
           onProgress,
-          headers: nextHeaders,
+          headers: redirectHeaders(url,nextUrl,headers),
           redirectCount: redirectCount + 1,
           timeoutMs,
           expectedTotal,
@@ -482,15 +404,10 @@ function downloadToFile(url, destination, { onProgress, headers = {}, redirectCo
       }
 
       if (res.statusCode !== 200) {
-        const chunks = [];
-        res.on('data', (chunk) => chunks.push(chunk));
-        res.on('end', () => {
-          const body = Buffer.concat(chunks).toString('utf8').slice(0, 300);
-          const extra = res.statusCode === 404 && /github\.com/i.test(url)
-            ? ' Для private GitHub Release нужна авторизация: проверь githubToken или используй API asset download.'
-            : '';
-          reject(new Error(`Download failed: HTTP ${res.statusCode} ${body}${extra}`));
-        });
+        res.resume();
+        const extra = res.statusCode === 404 && ['github.com','api.github.com'].includes(target.hostname)
+          ? ' Для private GitHub Release проверьте настройки доступа.' : '';
+        reject(new Error(`Download failed: HTTP ${res.statusCode}${extra}`));
         return;
       }
 
@@ -558,38 +475,10 @@ function downloadToFile(url, destination, { onProgress, headers = {}, redirectCo
     });
 
     req.on('timeout', () => {
-      req.destroy(new Error(`Download timeout: ${url}`));
+      req.destroy(new Error('Download timeout'));
     });
     req.on('error', reject);
   });
-}
-
-function runPowershell(command, args = []) {
-  return new Promise((resolve, reject) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', command, ...args], {
-      windowsHide: true,
-      stdio: 'ignore',
-    });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0) resolve(true);
-      else reject(new Error(`PowerShell failed with exit code ${code}`));
-    });
-  });
-}
-
-async function extractZipFile(zipPath, destination) {
-  fs.rmSync(destination, { recursive: true, force: true });
-  fs.mkdirSync(destination, { recursive: true });
-
-  if (extractZip) {
-    await extractZip(zipPath, { dir: destination });
-    return true;
-  }
-
-  if (!isWin) throw new Error('extract-zip is not installed and PowerShell fallback is Windows-only');
-  await runPowershell('Expand-Archive', ['-LiteralPath', zipPath, '-DestinationPath', destination, '-Force']);
-  return true;
 }
 
 async function getLatestCardGameRelease() {
@@ -599,11 +488,8 @@ async function getLatestCardGameRelease() {
   // ZIP must contain built web files with index.html at archive root.
   // Private GitHub release links return 404 unless the token is passed.
   if (cfg.directZipUrl) {
-    const directHeaders = {};
-    if (cfg.githubToken && /github\.com/i.test(cfg.directZipUrl)) {
-      directHeaders.Authorization = `Bearer ${cfg.githubToken}`;
-      directHeaders.Accept = 'application/octet-stream';
-    }
+    const directHeaders = cfg.githubToken ?
+      githubCredentials(cfg.directZipUrl,{Authorization:`Bearer ${cfg.githubToken}`,Accept:'application/octet-stream'}) : {};
 
     return {
       tag: cfg.directZipVersion || cfg.releaseTag || 'manual',
@@ -627,7 +513,7 @@ async function getLatestCardGameRelease() {
 
   let release;
   try {
-    release = await fetchJson(endpoint, { headers });
+    release = await fetchJson(endpoint, { headers:githubCredentials(endpoint,headers) });
   } catch (error) {
     throw makeGitHubError(error, cfg);
   }
@@ -668,8 +554,8 @@ async function getLatestCardGameRelease() {
     name: String(asset.name || 'fraktum-game.zip'),
     url: primaryUrl,
     fallbackUrl,
-    downloadHeaders,
-    fallbackHeaders: downloadHeaders,
+    downloadHeaders: githubCredentials(primaryUrl,downloadHeaders),
+    fallbackHeaders: fallbackUrl ? githubCredentials(fallbackUrl,downloadHeaders) : {},
     size: Number(asset.size || 0),
     publishedAt: release.published_at || null,
     source: endpoint,
@@ -677,7 +563,13 @@ async function getLatestCardGameRelease() {
   };
 }
 
+function recoverCardGame() {
+  const previous=cardGameExtractDir+'.previous';
+  if(!fs.existsSync(cardGameExtractDir)&&fs.existsSync(previous))fs.renameSync(previous,cardGameExtractDir);
+}
+
 function getCardGameStatusSync() {
+  if(!cardGameInstall)recoverCardGame();
   const cfg = getCfg();
   const indexFile = path.join(cardGameExtractDir, 'index.html');
   return {
@@ -728,7 +620,15 @@ async function getCardGameStatus({ checkLatest = false } = {}) {
   }
 }
 
-async function installOrUpdateCardGame({ force = false } = {}) {
+function installOrUpdateCardGame(options) {
+  if(!cardGameInstall) {
+    recoverCardGame();
+    cardGameInstall=installCardGame(options).finally(()=>{cardGameInstall=null;});
+  }
+  return cardGameInstall;
+}
+
+async function installCardGame({force=false}={}) {
   fs.mkdirSync(cardGameDir, { recursive: true });
   sendToRenderer('game:status', { state: 'checking', gameId: 'cards' });
 
@@ -768,7 +668,7 @@ async function installOrUpdateCardGame({ force = false } = {}) {
   }
 
   sendToRenderer('game:status', { state: 'extracting', gameId: 'cards', version: latest.tag });
-  await extractZipFile(cardGameZip, cardGameExtractDir);
+  await installGameArchive(cardGameZip, cardGameExtractDir);
 
   const indexFile = path.join(cardGameExtractDir, 'index.html');
   if (!fs.existsSync(indexFile)) {
@@ -804,9 +704,9 @@ function serveStaticFile(rootDir, req, res) {
     let pathname = decodeURIComponent(requestUrl.pathname || '/');
     if (pathname === '/') pathname = '/index.html';
 
-    const root = path.resolve(rootDir);
+    const root = fs.realpathSync(rootDir);
     let filePath = path.resolve(path.join(root, pathname));
-    if (!filePath.startsWith(root)) {
+    if (filePath!==root && !isInside(root,filePath)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
@@ -817,6 +717,8 @@ function serveStaticFile(rootDir, req, res) {
       filePath = path.join(root, 'index.html');
     }
 
+    filePath=fs.realpathSync(filePath);
+    if(!isInside(root,filePath)){res.writeHead(403);res.end('Forbidden');return;}
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
@@ -967,7 +869,7 @@ async function openCardGame({ forceUpdate = false } = {}) {
 function setupIpc() {
   fhub = registerFHub({
     ipcMain, dialog, shell, safeStorage, userDir, desktopCapturer, Notification, BrowserView, electronSession:session, getWindow: () => mainWin, getConfig: getLauncherConfig,
-    launcherFile: path.join(__dirname, 'index.html'),
+    launcherFile: path.join(__dirname, 'index.html'), getVersion:()=>app.getVersion(),
   });
   ipcMain.handle('select-exe', async () => {
     const filters = isWin
@@ -1067,7 +969,7 @@ function setupIpc() {
     try {
       return await installOrUpdateCardGame({ force: Boolean(force) });
     } catch (e) {
-      log.error('[Cards] install failed', e);
+      log.error('[Cards] install failed');
       sendToRenderer('game:status', { state: 'error', gameId: 'cards', error: String(e?.message || e) });
       return { ok: false, error: String(e?.message || e) };
     }
@@ -1077,7 +979,7 @@ function setupIpc() {
     try {
       return await openCardGame({ forceUpdate: Boolean(forceUpdate) });
     } catch (e) {
-      log.error('[Cards] launch failed', e);
+      log.error('[Cards] launch failed');
       sendToRenderer('game:status', { state: 'error', gameId: 'cards', error: String(e?.message || e) });
       return { ok: false, error: String(e?.message || e) };
     }
@@ -1102,21 +1004,14 @@ function setupIpc() {
   });
   ipcMain.handle('user-data-path', () => app.getPath('userData'));
 
-  ipcMain.handle('update:check', async () => {
-    if (!app.isPackaged) return { ok: false, dev: true, message: 'Auto-update доступен только в собранной версии.' };
-    return safeCheckForUpdates();
-  });
-
-  ipcMain.handle('update:quitAndInstall', () => {
-    if (!app.isPackaged) return { ok: false, dev: true };
-    if (!autoUpdater) return { ok: false, message: 'Модуль автообновлений отсутствует.' };
-    try {
-      autoUpdater.quitAndInstall();
-      return { ok: true };
-    } catch (e) {
-      return { ok: false, error: String(e?.message || e) };
-    }
-  });
+  const updateAccess=(event)=>{
+    if(!mainWin||event.sender!==mainWin.webContents||event.senderFrame!==mainWin.webContents.mainFrame) return false;
+    try{return fileURLToPath(event.senderFrame.url)===path.join(__dirname,'index.html');}
+    catch{return false;}
+  };
+  for (const [channel,action] of [['update:status',updates.status],['update:check',updates.check],['update:quitAndInstall',updates.install]]) {
+    ipcMain.handle(channel,(event)=>updateAccess(event)?action():{ok:false,message:'Команда доступна в окне лаунчера.'});
+  }
 }
 
 app.setAppUserModelId('com.fraktum.launcher');
@@ -1133,7 +1028,20 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
+let stoppingForQuit=false;
+app.on('before-quit', (event) => {
+  const work=fhub?.activity();
+  if(work?.runtime) {
+    event.preventDefault();
+    if(!stoppingForQuit) {
+      stoppingForQuit=true;
+      void work.stopRuntime().catch(()=>log.warn('[Runtime] cleanup failed')).finally(()=>{
+        stoppingForQuit=false;
+        app.quit();
+      });
+    }
+    return;
+  }
   if (cardGameServer) {
     try { cardGameServer.close(); } catch (_e) {}
     cardGameServer = null;

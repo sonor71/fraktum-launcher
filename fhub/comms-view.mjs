@@ -1,3 +1,4 @@
+import { recoverMessages } from './comms-history.mjs';
 import { el, button, row, badge, muted, stack, pane, label, select, field, area, link, simpleList } from './ui.mjs';
 import { CallController, comms } from './comms-call.mjs';
 
@@ -23,6 +24,21 @@ export function startComms(hub) {
 export function disposeComms(hub) { clients.get(hub)?.dispose();clients.delete(hub); }
 export function commsView(hub) { return startComms(hub).view(); }
 export function notifyComms(hub,event) { clients.get(hub)?.notify(event); }
+export async function openCommsMessage(hub,item) {
+  const client=startComms(hub);
+  const permissions=await comms(hub,'list');
+  const room=permissions.rooms.find((entry)=>entry.id===item.room);
+  if(!room)throw new Error('Переписка недоступна');
+  hub.closeDialog();
+  hub.go('comms',room.project_id||hub.projectId);
+  await client.choose(room);
+  const page=await comms(hub,'history',{room:room.id,before:item.seq+1});
+  if(client.room?.id!==room.id)return;
+  if(!page.some((entry)=>entry.id===item.id&&!entry.removed))throw new Error('Сообщение удалено или доступ изменился');
+  for(const entry of page)client.items.set(entry.id,entry);
+  client.renderLog();
+  document.getElementById('message-'+item.id)?.scrollIntoView({block:'center'});
+}
 export function shareTask(hub,entry) { return startComms(hub).share(entry); }
 export async function connectLiveComms(hub,project,live,container,voice=false) {
   const client=startComms(hub);
@@ -51,6 +67,7 @@ class Communication {
     this.pinned=[];
     this.incoming=[];
     this.generation=0;
+    this.logSignature='';
     this.calls=new CallController(hub);
     this.calls.onChange=()=>this.sync();
     this.root=el('div',{class:'fh-comms'});
@@ -103,7 +120,8 @@ class Communication {
   }
 
   async sync() {
-    if (!this.good() || this.syncing) return;
+    if (!this.good()) return;
+    if(this.syncing){this.syncQueued=true;return;}
     this.syncing=true;
     try {
       const result=await comms(this.hub,'list');
@@ -114,7 +132,7 @@ class Communication {
       this.calls.offerIncoming(result.incoming,result.rooms,result.status);
       if(this.room){
         const selected=this.rooms.find((room)=>room.id===this.room.id);
-        if(!selected){this.room=null;this.items.clear();this.showEmpty('Доступ к переписке изменился');}
+        if(!selected){this.generation++;this.room=null;this.items.clear();this.showEmpty('Доступ к переписке изменился');}
         else {
           this.room=selected;
           if(this.root.isConnected || this.inline) await this.read(false);
@@ -123,7 +141,10 @@ class Communication {
       this.showList();
     } catch(error) {
       if(this.good()&&this.root.isConnected)this.notice.textContent=this.hub.errorText(error);
-    } finally {this.syncing=false;}
+    } finally {
+      this.syncing=false;
+      if(this.syncQueued){this.syncQueued=false;void this.sync();}
+    }
   }
 
   view(compact=false) {
@@ -136,6 +157,7 @@ class Communication {
 
   showEmpty(message) {
     this.header.replaceChildren(el('strong',null,'Общение'));
+    this.logSignature='';
     this.log.replaceChildren(muted(message));
     this.composer.hidden=true;
     this.right.replaceChildren();
@@ -163,7 +185,9 @@ class Communication {
     this.room=room;
     this.items=new Map();
     this.hasOlder=false;
+    this.historyGap=false;
     this.reply=null;this.reference=null;this.uploads=[];this.input.value='';
+    this.logSignature='';
     this.log.replaceChildren(muted('Загружаем историю…'));
     this.composer.hidden=room.kind==='voice';
     this.showHeader();
@@ -198,25 +222,36 @@ class Communication {
     const oldTop=this.log.scrollTop;
     const follow=initial || (oldHeight-oldTop-this.log.clientHeight<80);
     try {
-      const [messages,members]=await Promise.all([
+      const [page,members]=await Promise.all([
         comms(this.hub,'history',{room:room.id,before:Number.isFinite(before)?before:undefined}),
         older?Promise.resolve(this.members):comms(this.hub,'members',{room:room.id}),
       ]);
       if(!this.good() || generation!==this.generation)return;
+      const newest = Math.max(0,...[...this.items.values()].map((item)=>item.seq));
+      const {messages,gap}=older||initial?{messages:page,gap:false}:await recoverMessages({
+        latest:page,newest,loadBefore:(edge)=>comms(this.hub,'history',{room:room.id,before:edge}),
+      });
+      if(!this.good()||generation!==this.generation)return;
       this.members=members;
-      if(older||initial||!this.items.size)this.hasOlder=messages.length===45;
+      if(gap){
+        this.items.clear();
+        this.historyGap=true;
+        this.hasOlder=true;
+        this.notice.textContent='После переподключения получены последние сообщения. Более ранние доступны через историю.';
+      }
+      if(older||initial||!this.items.size)this.hasOlder=page.length===45;
       for(const item of messages){this.items.set(item.id,item);this.pending.delete(item.id);}
       if(this.items.size>600){
         const sorted=[...this.items.values()].sort((a,b)=>a.seq-b.seq);
         this.items=new Map((older?sorted.slice(0,600):sorted.slice(-600)).map((item)=>[item.id,item]));
         if(!older)this.hasOlder=true;
       }
-      this.renderLog();
-      if(older)this.log.scrollTop=oldTop+this.log.scrollHeight-oldHeight;
-      else this.log.scrollTop=follow?this.log.scrollHeight:oldTop;
+      const changed=this.renderLog();
+      if(changed&&older)this.log.scrollTop=oldTop+this.log.scrollHeight-oldHeight;
+      else if(changed)this.log.scrollTop=follow?this.log.scrollHeight:oldTop;
       this.showRight();
-      const last=messages.at(-1)?.seq;
-      if(last && follow && this.root.isConnected && !this.root.closest('[hidden]') && document.hasFocus() && this.seenRoom!==room.id+':'+last){
+      const last=page.at(-1)?.seq;
+      if(last && !this.historyGap && follow && this.root.isConnected && !this.root.closest('[hidden]') && document.hasFocus() && this.seenRoom!==room.id+':'+last){
         this.seenRoom=room.id+':'+last;
         void comms(this.hub,'mark',{room:room.id,seen:last}).catch(()=>{this.seenRoom=null;});
       }
@@ -232,6 +267,10 @@ class Communication {
     if(!room)return;
     const messages=[...this.items.values()].sort((a,b)=>a.seq-b.seq);
     const unsent=[...this.pending.values()].filter((item)=>item.room===room.id);
+    const signature=JSON.stringify([room.id,this.hasOlder,messages,unsent,
+      this.members.map((member)=>[member.id,member.last_read])]);
+    if(signature===this.logSignature)return false;
+    this.logSignature=signature;
     this.log.replaceChildren(...[
       this.hasOlder&&button('Загрузить предыдущие',()=>this.run(()=>this.read(true))),
       !messages.length&&!unsent.length&&muted(room.kind==='voice'?'Подключитесь к голосовому каналу.':'Сообщений пока нет.'),
@@ -241,6 +280,7 @@ class Communication {
           this.pending.delete(item.message);this.renderLog();
         })].filter(Boolean))),
     ].filter(Boolean));
+    return true;
   }
 
   messageNode(item) {

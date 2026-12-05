@@ -1,9 +1,10 @@
+import { openCommsMessage } from './comms-view.mjs';
 import { date } from './domain.mjs';
 import { area, badge, button, el, field, label, muted, row, select, simpleList, stack } from './ui.mjs';
 
 const kinds = {
   project: 'Проекты', task: 'Задачи', file: 'Файлы', document: 'Документы',
-  journal: 'Публикации', prompt: 'Промты', member: 'Участники',
+  journal: 'Публикации', memory: 'Память проектов', message: 'Сообщения', prompt: 'Промты', member: 'Участники',
 };
 const notifications = {
   task_assigned: 'Вам назначена задача',
@@ -35,14 +36,21 @@ export function searchDialog(hub) {
         result.replaceChildren(...Object.entries(kinds).flatMap(([kind, name]) => {
           const items = matches.filter((item) => item.kind === kind);
           return items.length ? [el('section', { class: 'fh-stack' }, el('h3', null, name),
-            simpleList(items, (item) => row(button(item.title, () => hub.run(() => hub.open(item.id, item.kind)), false,
+            simpleList(items, (item) => row(button(item.title, () => hub.run(async()=>{
+              if(item.kind==='message')return openCommsMessage(hub,item);
+              if(item.kind!=='memory')return hub.open(item.id,item.kind);
+              const memory=await hub.command('memoryRecord',item.id);
+              if(!memory)throw new Error('Запись удалена или доступ изменился');
+              hub.go('ai',memory.project_id);
+              hub.dialog(memory.title,stack(muted(memory.category),el('pre',{class:'fh-int-preview'},memory.body)),memory.project_id);
+            }), false,
               { class: 'fh-entry-link' }), item.project_id && muted(hub.project(item.project_id)?.title))))] : [];
         }));
         if (!matches.length) result.append(muted('Ничего не найдено'));
       } catch (error) {
         if (result.isConnected && revision === current) result.replaceChildren(muted(hub.errorText(error)));
       }
-    }, 250);
+    }, 400);
   });
   hub.dialog('Поиск по FHub', stack(label('Поисковый запрос', input), result), '');
   input.focus();
@@ -54,11 +62,14 @@ export function notificationDialog(hub) {
     await hub.command('readNotification', target);
     await hub.refresh();
   };
+  const filters=select([['all','Все события'],['unread','Непрочитанные'],...Object.entries(notifications)],'all');
+  filters.addEventListener('change',()=>render());
   function render() {
-    root.replaceChildren(row(
+    root.replaceChildren(row(filters,
       badge(`Непрочитанные · ${hub.data.unread || 0}`),
       button('Прочитать все', () => hub.run(() => mark(null)), false, { disabled: !hub.data.unread }),
-    ), simpleList(hub.data.notifications || [], (item) => {
+    ), simpleList((hub.data.notifications || []).filter((item)=>filters.value==='all'||
+      (filters.value==='unread'?!item.read_at:item.kind===filters.value)), (item) => {
       const entry = hub.data.entries.find((record) => record.id === item.entry_id);
       return stack(row(el('strong', null, notifications[item.kind] || 'Событие FHub'),
         !item.read_at && badge('Новое', 'online'), muted(date(item.created_at))),

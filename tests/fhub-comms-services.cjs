@@ -54,6 +54,8 @@ async function when(test) {
 }
 
 async function main(){
+  // Emulate an older permissive policy on a shared Supabase project.
+  sql("create policy ci_comms_legacy_read on storage.objects for select to public using (bucket_id='fhub-comms');");
   const [owner,b,c,guest]=await Promise.all([account('Owner','owner'),account('Zhenya','developer'),account('Bogdan','developer'),account('Guest')]);
   const project=ok(await owner.client.rpc('fhub_save_entry',{entry_kind:'project',entry_project:null,entry_parent:null,
     entry_title:'Communication CI '+randomUUID(),entry_body:'',entry_attrs:{status:'active'},entry_id:null,expected_revision:null,remove_entry:false}));
@@ -92,6 +94,8 @@ async function main(){
   const file=await action(b,'download',{room:group.id,file:slot.id});
   assert.equal(await ok(await b.client.storage.from('fhub-comms').download(file.key)).text(),'file attachment');
   assert((await guest.client.storage.from('fhub-comms').download(file.key)).error);
+  const anonymous=createClient(API_URL,ANON_KEY,options);
+  assert((await anonymous.storage.from('fhub-comms').download(file.key)).error);
   assert((await owner.client.storage.from('fhub-comms').download(slot.key)).data);
   await action(b,'leave',{room:group.id});
   await action(b,'history',{room:group.id},'PT403');
@@ -122,8 +126,9 @@ async function main(){
   await action(c,'leaveCall',{...common,device:c.device});
   await action(owner,'leaveCall',{...common,device:owner.device});
   await action(owner,'callState',{...common,device:owner.device},'PT410');
-  console.log('FHub communication: independent Supabase Auth clients, private chat/realtime, attachments, channel and call authorization, private signaling and revocation.');
+  console.log('FHub communication: independent Supabase Auth clients, private chat/realtime, attachments, channel and call authorization, private signaling, revocation and the shared Storage fence.');
 }
 main().catch((error)=>{console.error(error);process.exitCode=1;}).finally(async()=>{
+  sql('drop policy if exists ci_comms_legacy_read on storage.objects;');
   for(const client of clients){await client.removeAllChannels();client.realtime.disconnect();}
 });

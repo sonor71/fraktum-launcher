@@ -124,4 +124,4 @@ async function runLocalGit({ action, root, repo, ref, token, appFolder }) {
   return target;
 }
 
-module.exports = { runLocalGit, validRepositoryUrl, gitEnvironment };
+module.exports = { runLocalGit, validRepositoryUrl, gitEnvironment, executable };

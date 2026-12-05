@@ -110,6 +110,9 @@ async function run() {
     assert.equal(memory.author,one.id);
     assert.equal(result(await observer.auth.from('fhub_project_memory').select('id').eq('id',memory.id)).length,1);
     assert.equal(result(await outsider.auth.from('fhub_project_memory').select('id').eq('id',memory.id)).length,0);
+    const searchMemory=(client)=>client.rpc('fhub_search',{query:'Approved rule'}).then(result);
+    assert((await searchMemory(observer.auth)).some((row)=>row.kind==='memory'&&row.id===memory.id));
+    assert(!(await searchMemory(outsider.auth)).some((row)=>row.id===memory.id));
     assert.equal(result(await observer.auth.from('fhub_project_memory').update({body:'Denied'}).eq('id',memory.id).select()).length,0);
     assert.equal(result(await two.auth.from('fhub_project_memory').update({body:'New rule'})
       .eq('id',memory.id).eq('revision',memory.revision).select('revision').single()).revision,2);
@@ -241,6 +244,7 @@ async function run() {
     await send(one,'livePoll',{client:one.client,docs:[]},403);
     await send(one,'liveRuntimeState',{},403);
     assert.equal(result(await one.auth.from('fhub_project_memory').select('id').eq('id',memory.id)).length,0);
+    assert(!result(await one.auth.rpc('fhub_search',{query:'New rule'})).some((row)=>row.id===memory.id));
     await send(one,'liveIntelligenceApply',{confirm:true,items:edits},403);
     await send(owner,'liveEnd');
     assert((await send(owner,'liveHistory')).some((event)=>event.action==='ended'));

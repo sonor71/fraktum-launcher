@@ -97,6 +97,7 @@ function createRuntime({dialog,BrowserView,session,getWindow,query,getCurrent,em
   let active;
   let pending;
   let owner;
+  const stopping=new Set();
   const histories=new Map();
   const profiles=new Map();
 
@@ -145,7 +146,9 @@ function createRuntime({dialog,BrowserView,session,getWindow,query,getCurrent,em
     run.terminals.clear();
     status(run,outcome==='error'?'error':outcome==='complete'?'complete':'stopped',reason);
     record(run,outcome,code);
-    await run.container.stop();
+    const completion=run.container.stop();
+    stopping.add(completion);
+    try { await completion; } finally { stopping.delete(completion); }
     clearTimeout(run.logTimer);
     if(run.output.length)emit({type:'runtime',scope:run.scope,event:{type:'logs',items:run.output.splice(0,100)}});
   }
@@ -153,7 +156,7 @@ function createRuntime({dialog,BrowserView,session,getWindow,query,getCurrent,em
     preparation=null;
     pending?.abort();
     pending=null;
-    if(active)void stop();
+    if(active)void stop().catch(()=>{});
     histories.clear();
     profiles.clear();
     owner=null;
@@ -313,7 +316,8 @@ function createRuntime({dialog,BrowserView,session,getWindow,query,getCurrent,em
     }
   }
 
-  return {clear(full=true){if(full)abandon();},hide(){active?.preview?.bounds(null);},
+  return {clear(full=true){if(full)abandon();},activity:()=>Boolean(active||pending||stopping.size),
+    async shutdown(){abandon();await Promise.all([...stopping]);},hide(){active?.preview?.bounds(null);},
     async handle(current,input){
       if(!input||typeof input!=='object'||Array.isArray(input)||JSON.stringify(input).length>12000)throw new Error('Некорректный запрос Runtime');
       const key=accountKey(current);

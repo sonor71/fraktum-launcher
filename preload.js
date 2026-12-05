@@ -846,6 +846,7 @@ const launcherApi = Object.freeze({
   getLauncherConfig: () => ipcRenderer.invoke('launcher-config'),
   getLauncherConfigPath: () => ipcRenderer.invoke('launcher-config-path'),
   getUserDataPath: () => ipcRenderer.invoke('user-data-path'),
+  getUpdateStatus: () => ipcRenderer.invoke('update:status'),
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   quitAndInstallUpdate: () => ipcRenderer.invoke('update:quitAndInstall'),
   onUpdateStatus: (cb) => {
