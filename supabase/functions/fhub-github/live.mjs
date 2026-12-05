@@ -14,7 +14,7 @@ const read = (response) => {
 
 export function livePath(value) {
   const clean = filePath(value);
-  if (clean.length > 512 || clean.split('/').some((part) => /^\.git$/i.test(part) || part.length > 255 || /[<>:"|?*]|[. ]$/.test(part))) {
+  if (clean.length > 512 || clean.split('/').length > 20 || clean.split('/').some((part) => /^\.git$/i.test(part) || part.length > 255 || /[<>:"|?*]|[. ]$/.test(part))) {
     fail(400, 'Недопустимый путь рабочего дерева');
   }
   return clean;
@@ -132,6 +132,19 @@ export async function handleLive({ Y, admin, input, user, permissions, repo, get
     try { return await get('/contents/' + pathURL(path) + '?ref=' + enc(ref), false); }
     catch (error) { if (allowMissing && error.status === 404) return null; throw error; }
   }
+  async function checkDestination(path) {
+    if (excludedPath(path) || await githubContents(path,room.base_sha,true)) {
+      fail(409,'Путь недоступен или занят в GitHub');
+    }
+    const parts=path.split('/');
+    parts.pop();
+    while (parts.length) {
+      const entry=await githubContents(parts.join('/'),room.base_sha,true);
+      if (Array.isArray(entry)) break;
+      if (entry) fail(409,'Один из компонентов пути уже является файлом в GitHub');
+      parts.pop();
+    }
+  }
   const metadata = (entry) => ({
     name: entry.name, path: entry.path, type: entry.type === 'dir' ? 'dir' : 'file', size: entry.size, sha: entry.sha,
   });
@@ -165,7 +178,11 @@ export async function handleLive({ Y, admin, input, user, permissions, repo, get
   if (op === 'liveJoin') return mutate('join');
   const access = read(await clients().select('joined_at').eq('session_id', roomID).eq('member_id', actor).maybeSingle());
   const archival = room.ended_at && ['liveHistory','liveSnapshotRead'].includes(op);
-  if (!access?.joined_at && !archival) fail(403, 'Войдите в рабочую сессию');
+  if (!access?.joined_at) {
+    const attended = archival && read(await history().select('id').eq('session_id',roomID).eq('member_id',actor)
+      .in('action',['created','joined']).limit(1));
+    if (!attended?.length) fail(403,'Войдите в рабочую сессию');
+  }
   if (room.ended_at && !archival) fail(410, 'Сессия завершена');
 
   switch (op) {
@@ -256,8 +273,7 @@ export async function handleLive({ Y, admin, input, user, permissions, repo, get
     case 'liveAdd': {
       const path = livePath(input.path);
       const kind = input.kind === 'folder' ? 'folder' : 'file';
-      if (excludedPath(path)) fail(403, 'Файл с учётными данными исключён из совместного редактора');
-      if (await githubContents(path, room.base_sha, true)) fail(409, 'Такой путь уже существует в GitHub');
+      await checkDestination(path);
       const row = await mutate('add', { path, kind, ...(kind === 'file' ? { state: initialState(Y,'') } : {}) });
       return { ...row, state: undefined };
     }
@@ -267,7 +283,7 @@ export async function handleLive({ Y, admin, input, user, permissions, repo, get
       const args = { document:row.id, path:livePath(input.path), version: input.version };
       if (op === 'liveRemove') return mutate('remove',args);
       const destination = livePath(input.destination);
-      if (excludedPath(destination) || await githubContents(destination,room.base_sha,true)) fail(409, 'Новый путь недоступен или занят в GitHub');
+      await checkDestination(destination);
       return mutate('move',{ ...args,destination });
     }
     case 'livePoll': {

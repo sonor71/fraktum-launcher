@@ -185,8 +185,17 @@ function makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, file
       if (typeof input.payload !== 'string' || (input.payload && !/^[A-Za-z0-9+/]+={0,2}$/.test(input.payload))) {
         throw new Error('Некорректный черновик');
       }
-      if (input.payload) await write(key,name,safeStorage.encryptString(input.payload));
-      else await fs.rm(statePath(key,name),{force:true});
+      if (input.payload) {
+        const entries=await fs.readdir(path.dirname(statePath(key,name))).catch((error)=>{
+          if (error.code==='ENOENT') return [];
+          throw error;
+        });
+        if (!entries.includes(name) && entries.filter((entry)=>/^live-[a-f0-9-]{73}$/i.test(entry)).length>=80) {
+          throw new Error('Лимит локальных черновиков. Подключитесь к серверу и синхронизируйте правки');
+        }
+        if (!isCurrent()) throw new Error('Сеанс FHub завершён');
+        await write(key,name,safeStorage.encryptString(input.payload));
+      } else await fs.rm(statePath(key,name),{force:true});
       return { persistent:true };
     }
     if (!remote.has(op) && !live.has(op)) throw new Error('Неизвестная операция GitHub');
