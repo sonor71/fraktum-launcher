@@ -193,14 +193,14 @@ function createRuntime({dialog,BrowserView,session,getWindow,query,getCurrent,em
     });
   }
   async function synchronise(run){
-    if(active!==run||run.syncing||run.state!=='running')return;
+    if(active!==run||run.syncing)return;
     run.syncing=true;
     try{
       const backend=lookup(run.key);
       const state=await backend('liveRuntimeState',{...run.scope,...run.choice});
       if(active!==run)return;
       run.lastAuth=Date.now();
-      if(run.choice.mode==='commit'||run.choice.snapshot)return;
+      if(run.state!=='running'||run.choice.mode==='commit'||run.choice.snapshot)return;
       const version=encodedVersion(state.changes);
       if(version===run.version)return;
       const updated=await overlay(backend,run.scope,run.choice,state,run.root,run.container.abort.signal);
@@ -261,6 +261,7 @@ function createRuntime({dialog,BrowserView,session,getWindow,query,getCurrent,em
       active=run;
       run.lifetime=setTimeout(()=>void stop(run,'Истёк лимит времени Runtime'),settings.minutes*60000);
       status(run,'preparing');
+      run.syncTimer=setInterval(()=>void synchronise(run),6200);
       void execute(run,backend);
       return {id};
     }finally{if(pending===ticket)pending=null;}
@@ -300,7 +301,6 @@ function createRuntime({dialog,BrowserView,session,getWindow,query,getCurrent,em
             else event(run,value);
           }});
           run.lastAuth=Date.now();
-          run.syncTimer=setInterval(()=>void synchronise(run),6200);
           status(run,'running');
           return;
         }

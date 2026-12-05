@@ -115,8 +115,8 @@ function limits(settings,name,imageID){
   return ['run','-d','--rm','--pull=never','--name',name,'--label','fraktum.fhub.runtime=1','--network=none',
     '--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--user=1000:1000','--pids-limit=96',
     '--cpus=1.5','--memory='+settings.memory+'m','--memory-swap='+settings.memory+'m','--ulimit','nofile=1024:1024',
-    '--log-driver=none','--init','--tmpfs','/work:rw,nosuid,nodev,size=384m,uid=1000,gid=1000,mode=0700',
-    '--tmpfs','/tmp:rw,nosuid,nodev,size=160m,uid=1000,gid=1000,mode=0700','--workdir','/work',
+    '--log-driver=none','--init','--tmpfs','/work:rw,exec,nosuid,nodev,size=384m,uid=1000,gid=1000,mode=0700',
+    '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=160m,uid=1000,gid=1000,mode=0700','--workdir','/work',
     '--env','TERM=xterm-256color','--env','HOME=/tmp','--env','NPM_CONFIG_CACHE=/tmp/npm-cache',
     '--env','NPM_CONFIG_USERCONFIG=/tmp/npm-user.conf','--env','NPM_CONFIG_GLOBALCONFIG=/tmp/npm-global.conf',
     '--env','FORCE_COLOR=1','--entrypoint','node',imageID,'-e','setTimeout(() => process.exit(0), Number(process.argv[1]))',String(settings.minutes*60000)];

@@ -161,6 +161,7 @@ function createPreview({BrowserView,session,window,proxy,emit}){
   const view=new BrowserView({webPreferences:{session:profile,sandbox:true,contextIsolation:true,nodeIntegration:false,
     nodeIntegrationInSubFrames:false,webviewTag:false,webSecurity:true,devTools:false,spellcheck:false}});
   const contents=view.webContents;
+  contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   let attached=false;
   contents.setWindowOpenHandler(()=>({action:'deny'}));
   const allow=(event,url)=>{if(!sameOrigin(url,proxy.origin)||!url.startsWith('http:'))event.preventDefault();};
@@ -182,12 +183,6 @@ function createPreview({BrowserView,session,window,proxy,emit}){
     try {
       await profile.setProxy({mode:'fixed_servers',proxyRules:'http=127.0.0.1:1;https=127.0.0.1:1',
         proxyBypassRules:'<-loopback>;127.0.0.1:'+proxy.port});
-      await contents.loadURL('about:blank');
-      contents.debugger.attach('1.3');
-      await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument',{source:
-        `for(const name of ['RTCPeerConnection','webkitRTCPeerConnection','WebTransport']) {
-          Object.defineProperty(globalThis,name,{value:undefined,writable:false,configurable:false});
-        }`});
       await contents.loadURL(proxy.origin);
     } catch (error) {
       if(!contents.isDestroyed()) emit({type:'log',source:'browser',level:'error',text:'Не удалось запустить изолированный предпросмотр · '+String(error.message).slice(0,200)});
@@ -213,7 +208,7 @@ function createPreview({BrowserView,session,window,proxy,emit}){
     },
     destroy(){
       if(attached&&!window.isDestroyed())window.removeBrowserView(view);
-      if(!contents.isDestroyed()){if(contents.debugger.isAttached())contents.debugger.detach();contents.destroy();}
+      if(!contents.isDestroyed())contents.destroy();
       profile.webRequest.onBeforeRequest(null);
       profile.webRequest.onBeforeSendHeaders(null);
       void profile.clearStorageData().catch(()=>{});

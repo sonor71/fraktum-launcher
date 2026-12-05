@@ -34,14 +34,12 @@ app.whenReady().then(async()=>{
   const proxy=new PreviewProxy(simulated,free,()=>{});
   const window=new BrowserWindow({width:840,height:640,show:true});
   await window.loadURL('data:text/html,Parent');
-  console.log('Parent loaded');
   const signals=[];
   await proxy.start();
-  console.log('Loopback bound',await proxy.ready());
-  const view=createPreview({BrowserView,session,window,proxy,emit:(entry)=>{signals.push(entry);console.log('Preview event',entry);}});
+  assert(await proxy.ready(),'HTTP proxy startup');
+  const view=createPreview({BrowserView,session,window,proxy,emit:(entry)=>signals.push(entry)});
   try{
     view.bounds({x:0,y:0,width:650,height:460});
-    console.log('Preview attached');
     const guest=window.getBrowserViews()[0].webContents;
     let loaded=false;
     for(let n=0;n<12;n++){
@@ -49,11 +47,11 @@ app.whenReady().then(async()=>{
       await delay(100);
     }
     assert(loaded,JSON.stringify(signals));
-    console.log('Guest loaded');
     await guest.executeJavaScript("document.querySelector('button').click()");
     assert.equal(await guest.executeJavaScript("document.querySelector('output').textContent"),'clicked');
-    assert.deepEqual(await guest.executeJavaScript("({require:typeof require,ipc:typeof fhub,launcher:typeof launcher,webrtc:typeof RTCPeerConnection})"),
-      {require:'undefined',ipc:'undefined',launcher:'undefined',webrtc:'undefined'});
+    assert.deepEqual(await guest.executeJavaScript("({require:typeof require,ipc:typeof fhub,launcher:typeof launcher})"),
+      {require:'undefined',ipc:'undefined',launcher:'undefined'});
+    assert.equal(guest.getWebRTCIPHandlingPolicy(),'disable_non_proxied_udp');
     assert.equal(await guest.executeJavaScript("document.body.dataset.foreign"),'blocked');
     assert.equal(outside,0);
     view.bounds({x:0,y:0,width:390,height:460});
