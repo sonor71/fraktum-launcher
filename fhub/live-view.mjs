@@ -1,4 +1,5 @@
 import { area, badge, button, el, field, label, link, markdown, muted, pane, row, select, simpleList, stack } from './ui.mjs';
+import { connectLiveComms } from './comms-view.mjs';
 import { redactContext } from './collaboration.mjs';
 import { applyServer, bindDocument, fromBase64, languageFor, liveLimit, pendingPayload, recoveryOrigin, relativeCursor, remoteCursor, toBase64 } from './live-document.mjs';
 
@@ -64,6 +65,7 @@ function createScreen(hub, project, target) {
   const tabs = el('div',{class:'fh-live-tabs'});
   const host = el('div',{class:'fh-live-editor','aria-label':'Редактор кода'});
   const preview = el('div',{class:'fh-live-preview'});
+  const chat = el('div',{class:'fh-live-chat',hidden:true});
   const grid = el('div',{class:'fh-live-grid'},left,center,right);
   const lobby = stack(el('h2',null,'FHub Live'),muted('Загружаем репозитории проекта…'));
   const client = crypto.randomUUID();
@@ -232,6 +234,13 @@ function createScreen(hub, project, target) {
       }),button('Полный экран',()=>{root.classList.toggle('fullscreen'); editor?.layout();})));
     replace(header,el('strong',null,project.title),badge(repo.name),badge(room.branch),muted(room.base_sha.slice(0,8)),
       button('Сохранить',() => void tick()),button('Изменения',handle(changesDialog)),writable && repo.canPush && button('Создать коммит',handle(changesDialog),true),
+      button('Звонок Live',handle(()=>connectLiveComms(hub,projectId,room.id,chat,true))),
+      button(chat.hidden?'Чат Live':'Скрыть чат',handle(async()=>{
+        if (!chat.hidden) { chat.remove();chat.hidden=true;showHeader();return; }
+        right.append(chat);chat.hidden=false;
+        try {await connectLiveComms(hub,projectId,room.id,chat);} catch(error) {chat.remove();chat.hidden=true;throw error;}
+        showHeader();
+      })),
       manager() && button('Пригласить',invite),button('Выйти',handle(()=>leave(false))),
       manager() && button('Завершить',()=>hub.confirm('Завершить сессию','Черновики и история останутся на сервере.',()=>leave(true),projectId)),
       sizing);
@@ -551,7 +560,7 @@ function createScreen(hub, project, target) {
         button('Создать Pull Request',()=>publishPull(published)),task && button('Связать с задачей',handle(async()=>{
           await call('linkTask',{task:task.id,kind:'commit',target:published.commit});
           fault='Коммит связан с задачей';updateStatus();
-        }))));
+        }))),!chat.hidden && chat);
   }
 
   function invite() {
@@ -719,6 +728,7 @@ function createScreen(hub, project, target) {
     partners=[];
     active=null;
     published=null;
+    chat.remove();chat.hidden=true;
     root.classList.remove('fullscreen');
   }
   queueMicrotask(()=>{if(valid())void loadLobby();});
