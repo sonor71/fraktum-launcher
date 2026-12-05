@@ -117,7 +117,7 @@ export function makeGitHubService({ admin, authenticate, settings, fetcher = fet
     };
 
     if (op === 'deviceStart') {
-      const data = await oauth(fetcher, 'device/code', { client_id: clientId, scope: 'offline_access' });
+      const data = await oauth(fetcher, 'device/code', { client_id: clientId });
       if (!data.device_code || !data.user_code || data.verification_uri !== 'https://github.com/login/device') {
         throw new Failure(502, 'GitHub App не выдало код. Проверьте настройку Device Flow');
       }

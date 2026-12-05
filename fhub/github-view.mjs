@@ -410,8 +410,10 @@ export function githubWorkspace(hub) {
     ++epoch;
     clearContent();
     selectedBranch = name;
+    selectedScreen = 'file';
     pending = false;
     renderLeft();
+    middle.replaceChildren(muted('Загружаем ветку…'));
     await refresh(true, false);
   }
 
