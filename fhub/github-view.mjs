@@ -170,6 +170,7 @@ export function githubWorkspace(hub) {
   let branches = [];
   let branchPage = 1;
   let chosenPath;
+  let pinnedRevision;
   let localPath = '';
   let lastCheck = 0;
   let pending = false;
@@ -222,6 +223,7 @@ export function githubWorkspace(hub) {
     fileEpoch += 1;
     head = null;
     chosenPath = null;
+    pinnedRevision = null;
     localPath = '';
     message = '';
     cached = false;
@@ -368,7 +370,7 @@ export function githubWorkspace(hub) {
   }
 
   function tabs() {
-    return row(button('Файл', () => chosenPath ? void showFile(chosenPath) : middle.replaceChildren(tabs(), muted('Откройте файл в дереве.'))),
+    return row(button('Файл', () => chosenPath ? void showFile(chosenPath, pinnedRevision) : middle.replaceChildren(tabs(), muted('Откройте файл в дереве.'))),
       button('Коммиты', () => void showHistory()), button('Сравнить ветки', compareDialog),
       button('Pull Requests', () => void showPulls()),
       canWrite() && active.canPush && !active.archived && button('Создать ветку', () => branchDialog()),
@@ -436,7 +438,7 @@ export function githubWorkspace(hub) {
       if (!gate(ticket)) return;
       renderTree();
       if (selectedScreen === 'file') {
-        if (changed && chosenPath) await showFile(chosenPath);
+        if (changed && chosenPath) await showFile(chosenPath, pinnedRevision);
         else if (!chosenPath) middle.replaceChildren(tabs(), pane('Исходный код', muted('Выберите файл слева. Папки загружаются при открытии.')));
         right.replaceChildren(...(!chosenPath ? [pane('Последний коммит', commitRow(head))] : Array.from(right.childNodes)));
       }
@@ -446,16 +448,20 @@ export function githubWorkspace(hub) {
       }
     } catch (error) {
       if (!gate(ticket)) return;
-      message = notice(error);
-      if (/доступ|истёк|подключите/i.test(message)) {
+      const failure = notice(error);
+      if (/доступ|истёк|подключите/i.test(failure)) {
         clearContent();
+        message = failure;
         active = null;
         repos = [];
         selectedBranch = null;
         middle.replaceChildren(pane('Доступ к GitHub изменился', muted(message), button('Проверить подключение', () => void accountStatus())));
         renderLeft();
-      } else if (head) cached = true;
-      else middle.replaceChildren(pane('Репозиторий не загрузился', muted(message)));
+      } else {
+        message = failure;
+        if (head) cached = true;
+        else middle.replaceChildren(pane('Репозиторий не загрузился', muted(message)));
+      }
     } finally { if (gate(ticket)) { pending = false; renderToolbar(); } }
   }
 
@@ -464,9 +470,11 @@ export function githubWorkspace(hub) {
       row(badge(abbreviated(commit.sha)), muted(commit.author), muted(time(commit.date))));
   }
 
-  async function showFile(path, at = currentRef()) {
+  async function showFile(path, revision) {
+    const at = revision || currentRef();
     selectedScreen = 'file';
     chosenPath = path;
+    pinnedRevision = revision;
     const ticket = epoch;
     const request = ++fileEpoch;
     const matches = () => gate(ticket) && request === fileEpoch && selectedScreen === 'file';

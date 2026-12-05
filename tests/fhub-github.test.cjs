@@ -3,7 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
-const { gitEnvironment, validRepositoryUrl } = require('../fhub/github-local.cjs');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { gitEnvironment, runLocalGit, validRepositoryUrl } = require('../fhub/github-local.cjs');
 
 const project = 'f9000000-0000-4000-8000-000000000001';
 const repo = 'f9000000-0000-4000-8000-000000000002';
@@ -201,7 +205,7 @@ test('GitHub API honors server limits and scopes revalidation cache by authoriza
 
 test('local Git pins HTTPS, scopes credentials to GitHub and disables local execution hooks', () => {
   assert.equal(validRepositoryUrl('https://github.com/studio/repo'), 'https://github.com/studio/repo');
-  for (const url of ['/tmp/local', 'https://user@github.com/studio/repo', 'https://github.com.evil/studio/repo', 'https://github.com/a/..']) {
+  for (const url of ['/tmp/local', 'https://user@github.com/studio/repo', 'https://github.com.evil/studio/repo', 'https://github.com/a/..', 'https://github.com/studio/repo\n']) {
     assert.throws(() => validRepositoryUrl(url));
   }
   const env = gitEnvironment('/empty/hooks', '/empty/config', token);
@@ -210,5 +214,22 @@ test('local Git pins HTTPS, scopes credentials to GitHub and disables local exec
   assert.equal(entries.get('core.hooksPath'), '/empty/hooks');
   assert.equal(entries.get('credential.helper'), '');
   assert.equal(entries.get('http.followRedirects'), 'false');
-  assert.equal(entries.get('http.https://github.com/.extraHeader'), 'Authorization: Bearer ' + token);
+  assert.equal(entries.get('http.https://github.com/.extraHeader'), 'Authorization: Basic ' + Buffer.from('x-access-token:' + token).toString('base64'));
+});
+
+test('local Git refuses to update a real worktree with uncommitted changes', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'fhub-github-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const root = path.join(folder, 'repository');
+  await fs.mkdir(root);
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  git('init', '-b', 'main');
+  const url = 'https://github.com/studio/repo';
+  git('remote', 'add', 'origin', url + '.git');
+  const file = path.join(root, 'uncommitted.txt');
+  await fs.writeFile(file, 'local changes');
+  await assert.rejects(runLocalGit({
+    action: 'update', root, repo: { url }, ref: 'main', token, appFolder: path.join(folder, 'settings'),
+  }), /есть локальные изменения/);
+  assert.equal(await fs.readFile(file, 'utf8'), 'local changes');
 });

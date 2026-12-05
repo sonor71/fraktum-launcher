@@ -34,7 +34,7 @@ const branchName = /^(?!-)(?!.*[\x00-\x20\x7f])[^\x00]+$/;
 const canonicalGitHub = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/;
 
 function validRepositoryUrl(value) {
-  if (typeof value !== 'string' || !canonicalGitHub.test(value) || /\/\.{1,2}$/.test(value)) throw new Error('Некорректный адрес репозитория GitHub');
+  if (typeof value !== 'string' || value !== value.trim() || !canonicalGitHub.test(value) || /\/\.{1,2}$/.test(value)) throw new Error('Некорректный адрес репозитория GitHub');
   return value;
 }
 
@@ -42,7 +42,10 @@ function gitEnvironment(hooks, emptyConfig, token) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)));
   const settings = [['core.hooksPath', hooks], ['core.fsmonitor', 'false'], ['credential.helper',''],
     ['http.followRedirects','false'], ['protocol.allow','never'], ['protocol.https.allow','always']];
-  if (token) settings.push(['http.https://github.com/.extraHeader', `Authorization: Bearer ${token}`]);
+  if (token) {
+    const credential = Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
+    settings.push(['http.https://github.com/.extraHeader', `Authorization: Basic ${credential}`]);
+  }
   return { ...env, GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
     GIT_CONFIG_COUNT: String(settings.length),
     ...Object.fromEntries(settings.flatMap(([key,value], index) => [[`GIT_CONFIG_KEY_${index}`,key],[`GIT_CONFIG_VALUE_${index}`,value]])) };
