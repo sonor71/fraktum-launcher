@@ -1,7 +1,7 @@
 // main.js — Fraktum Launcher
 // Clean Electron main process: window, IPC, local saves, game launch, downloads, auto-update.
 
-const { safeStorage, app, BrowserWindow, ipcMain, dialog, shell, session, desktopCapturer, Notification } = require('electron');
+const { safeStorage, app, BrowserWindow, BrowserView, ipcMain, dialog, shell, session, desktopCapturer, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -966,7 +966,7 @@ async function openCardGame({ forceUpdate = false } = {}) {
 
 function setupIpc() {
   fhub = registerFHub({
-    ipcMain, dialog, shell, safeStorage, userDir, desktopCapturer, Notification, getWindow: () => mainWin, getConfig: getLauncherConfig,
+    ipcMain, dialog, shell, safeStorage, userDir, desktopCapturer, Notification, BrowserView, electronSession:session, getWindow: () => mainWin, getConfig: getLauncherConfig,
     launcherFile: path.join(__dirname, 'index.html'),
   });
   ipcMain.handle('select-exe', async () => {

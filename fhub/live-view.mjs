@@ -1,4 +1,5 @@
 import { area, badge, button, el, field, label, link, markdown, muted, pane, row, select, simpleList, stack } from './ui.mjs';
+import { runtimeView } from './runtime-view.mjs';
 import { connectLiveComms } from './comms-view.mjs';
 import { redactContext } from './collaboration.mjs';
 import { applyServer, bindDocument, fromBase64, languageFor, liveLimit, pendingPayload, recoveryOrigin, relativeCursor, remoteCursor, toBase64 } from './live-document.mjs';
@@ -74,7 +75,7 @@ function createScreen(hub, project, target) {
   const documents = new Map();
   const folders = new Map();
   const expanded = new Set(['']);
-  let active, room, repo, editor, markers, Y, monaco;
+  let active, room, repo, editor, markers, Y, monaco, runtime;
   let alive = true;
   let busy = false;
   let connected = false;
@@ -198,6 +199,16 @@ function createScreen(hub, project, target) {
     editor.addCommand(key | monaco.KeyCode.KeyZ,() => { if (writable) active?.undo.undo(); });
     editor.addCommand(key | shift | monaco.KeyCode.KeyZ,() => { if (writable) active?.undo.redo(); });
     editor.onDidChangeCursorPosition(updateStatus);
+    runtime=runtimeView(hub,{project,repository:repo,room,root,markers:()=>monaco.editor.getModelMarkers({})
+      .slice(0,200).map((mark)=>({text:mark.message,source:String(mark.source||'Monaco'),
+        level:mark.severity===monaco.MarkerSeverity.Error?'error':mark.severity===monaco.MarkerSeverity.Warning?'warn':'info',
+        path:[...documents.values()].find((item)=>item.model.uri.toString()===mark.resource.toString())?.row.path,
+        line:mark.startLineNumber})),openFile:async(path,line)=>{
+      await open(path);
+      if(active?.row.path===path)editor.revealLineInCenter(line);
+      if(active?.row.path===path)editor.setPosition({lineNumber:line,column:1});
+    },task:()=>selectedTask,chat:(target)=>connectLiveComms(hub,projectId,room.id,target)});
+    root.insertBefore(runtime.dock,status);
     showHeader();
     showTabs();
     showRight();
@@ -243,7 +254,7 @@ function createScreen(hub, project, target) {
       })),
       manager() && button('Пригласить',invite),button('Выйти',handle(()=>leave(false))),
       manager() && button('Завершить',()=>hub.confirm('Завершить сессию','Черновики и история останутся на сервере.',()=>leave(true),projectId)),
-      sizing);
+      sizing,runtime?.controls);
   }
 
   function virtualChildren(folder) {
@@ -546,7 +557,7 @@ function createScreen(hub, project, target) {
     });
     const task=selectedTask;
     const criteria=task?.attrs.criteria;
-    replace(right,pane(`Участники · ${partners.length}`,simpleList(memberRows,(item)=>item,'Нет подключений')),
+    replace(right,runtime?.wrap,pane(`Участники · ${partners.length}`,simpleList(memberRows,(item)=>item,'Нет подключений')),
       active && pane('Файл',el('strong',null,active.row.path),muted(`${languageFor(active.row.path)} · ревизия ${active.version}`),
         writable && !active.row.deleted && row(button('Переместить',()=>mutatePath(active.row,false)),button('Удалить',()=>mutatePath(active.row,true))),
         /\.(md|markdown)$/i.test(active.row.path) && button('Markdown',()=>hub.dialog(active.row.path,markdown(active.text.toString()),projectId))),
@@ -717,6 +728,7 @@ function createScreen(hub, project, target) {
     await loadLobby();
   }
   function shut() {
+    runtime?.dispose();runtime=null;
     room=null;
     epoch++;
     clearInterval(timer);
@@ -732,6 +744,6 @@ function createScreen(hub, project, target) {
     root.classList.remove('fullscreen');
   }
   queueMicrotask(()=>{if(valid())void loadLobby();});
-  return {project:projectId,root,resume(){ if(room) requestAnimationFrame(()=>editor?.layout()); },
+  return {project:projectId,root,resume(){ if(room) requestAnimationFrame(()=>{editor?.layout();runtime?.apply();}); },
     dispose(){alive=false;shut();root.replaceChildren();}};
 }

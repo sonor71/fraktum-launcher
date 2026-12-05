@@ -1,6 +1,6 @@
 {
   "name": "fraktum-launcher",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "description": "Fraktum Game Launcher",
   "main": "main.js",
   "author": "Fraktum Studio",
@@ -30,6 +30,9 @@
     "ws": "8.18.3"
   },
   "devDependencies": {
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/addon-search": "0.15.0",
+    "@xterm/xterm": "5.5.0",
     "electron": "^28.2.0",
     "electron-builder": "^24.13.3",
     "esbuild": "0.25.12",

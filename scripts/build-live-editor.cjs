@@ -10,6 +10,7 @@ const sources = {
 esbuild.build({
   entryPoints: [
     { in: 'fhub/live-editor.mjs', out: 'live-editor' },
+    { in: 'fhub/runtime-terminal.mjs', out: 'runtime-terminal' },
     ...Object.entries(sources).map(([out, mod]) => ({ in: require.resolve(mod), out: out + '.worker' })),
   ],
   bundle: true, minify: true, splitting: true, outdir: path.join('fhub', 'generated'), format: 'esm',

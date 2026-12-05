@@ -1,3 +1,4 @@
+import { runtimeSource } from './runtime-source.mjs';
 import { branch, checked, enc, Failure, filePath, sha, uuid } from './api.mjs';
 
 const encoder = new TextEncoder();
@@ -185,6 +186,10 @@ export async function handleLive({ Y, admin, input, user, permissions, repo, get
   }
   if (room.ended_at && !archival) fail(410, 'Сессия завершена');
 
+  if (op==='liveRuntimeSnapshots') return read(await snapshots().select('id,created_at').eq('session_id',roomID)
+    .order('created_at',{ascending:false}).limit(25));
+  if (op.startsWith('liveRuntime')) return runtimeSource({input,room,get,documents,snapshots,deltas,read,
+    materialize:(row,updates)=>materialize(Y,row,updates)});
   switch (op) {
     case 'liveLeave': return mutate('leave', { client: id(input.client) });
     case 'liveEnd': return mutate('end');
