@@ -1,0 +1,75 @@
+name: Publish Launcher 1.5.0 manual beta
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-launcher-1-5-0.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'sonor71/fraktum-launcher' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: sonor71/fraktum-launcher
+    steps:
+      - name: Verify the exact successful acceptance run
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api repos/$GH_REPO/actions/runs/49022320832 > run.json
+          jq -e '.conclusion == "success" and .head_sha == "6d363779c48bf6a8b720ce8fb51eb7805cf02a76" and .repository.full_name == "sonor71/fraktum-launcher"' run.json >/dev/null
+          gh api repos/$GH_REPO/actions/artifacts/16637391565 > artifact.json
+          jq -e '.expired == false and .name == "Fraktum-Launcher-1.5.0-Windows-acceptance" and .workflow_run.id == 49022320832 and .digest == "sha256:ded1eaccc220254440444d9f79f5ab077040a7351c75994ffa0d3e319002aef0"' artifact.json >/dev/null
+          gh api repos/$GH_REPO/git/commits/ed58ddbbe2b03946740e0417d00ed3830d7ddef8 | jq -e '.tree.sha == "c5e5775cfd9b2f233965acacce3200ccb707e488"' >/dev/null
+          gh api repos/$GH_REPO/git/commits/6d363779c48bf6a8b720ce8fb51eb7805cf02a76 | jq -e '.tree.sha == "c5e5775cfd9b2f233965acacce3200ccb707e488"' >/dev/null
+      - name: Download and verify the tested installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api repos/$GH_REPO/actions/artifacts/16637391565/zip > acceptance.zip
+          echo 'ded1eaccc220254440444d9f79f5ab077040a7351c75994ffa0d3e319002aef0  acceptance.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib, pathlib, re, zipfile
+          name = 'Fraktum-Launcher-Setup-1.5.0.exe'
+          with zipfile.ZipFile('acceptance.zip') as archive:
+              assert sorted(archive.namelist()) == sorted([name, 'SHA256SUMS'])
+              exe = archive.read(name)
+              checksum = archive.read('SHA256SUMS').decode('ascii').strip()
+          assert exe.startswith(b'MZ')
+          match = re.fullmatch(r'([a-f0-9]{64})\s+\*?(?:\./)?' + re.escape(name), checksum)
+          assert match and hashlib.sha256(exe).hexdigest() == match.group(1)
+          pathlib.Path(name).write_bytes(exe)
+          pathlib.Path('SHA256SUMS').write_text(match.group(1) + '  ' + name + '\n')
+          PY
+      - name: Publish explicitly labeled manual pre-release
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=launcher-1.5.0-beta
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 0
+          fi
+          cat > notes.md <<'EOF'
+          Fraktum Launcher 1.5.0 Public Beta — Distribution Update
+
+          - Менеджер загрузки, установки, запуска и обновления Fraktum TCG.
+          - История сборок, проверка целостности и откат.
+          - Обновлённые FHub, командные репозитории и импорт задач.
+
+          Установщик для ручной установки и тестирования Windows. Цифровая подпись отсутствует; автоматическое обновление отключено. Проверки клиентского кода и сборка Windows в GitHub Actions завершились успешно. Работа с действующими серверами и переход на новую версию на реальных ПК требуют отдельной приёмки.
+
+          Исходный код: ed58ddbbe2b03946740e0417d00ed3830d7ddef8.
+          Проверенная сборка: https://github.com/sonor71/fraktum-launcher/actions/runs/49022320832
+          EOF
+          gh release create "$tag" Fraktum-Launcher-Setup-1.5.0.exe SHA256SUMS --target ed58ddbbe2b03946740e0417d00ed3830d7ddef8 --title "Fraktum Launcher 1.5.0 Public Beta" --notes-file notes.md --prerelease --latest=false
+          gh release view "$tag" --json url,isPrerelease,assets
