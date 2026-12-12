@@ -30,6 +30,10 @@ export function liveFromTask(hub, task, file) {
   requested.set(hub,{ task, file });
   hub.go('live',task.project_id);
 }
+export function liveFromRepository(hub, project, repository, branch, path) {
+  requested.set(hub, { branch, file: { repository_id: repository, target: path } });
+  hub.go('live', project);
+}
 export function liveTaskActions(hub, task) {
   const box = stack(button('Открыть FHub Live для задачи', () => liveFromTask(hub,task)),
     button('Выбрать связанный файл для Live', () => hub.run(async () => {
@@ -151,11 +155,11 @@ function createScreen(hub, project, target) {
     const picked = repo;
     const [rooms, branches] = await Promise.all([call('liveList'),call('branches')]);
     if (!valid() || repo!==picked || room) return;
-    selectedBranch = picked.primaryBranch || picked.defaultBranch;
+    selectedBranch = preselectFile?.repository_id === picked.id && target?.branch || picked.primaryBranch || picked.defaultBranch;
     const branchNames = [...new Set([selectedBranch,...branches.map((item) => item.name)])];
     const branchEntry = field(selectedBranch,{maxLength:250,required:true});
     branchEntry.setAttribute('list','fh-live-branches');
-    const title = field(selectedTask?.title || '',{maxLength:120,required:true,placeholder:'Название сессии'});
+    const title = field(selectedTask?.title || (preselectFile?.target ? leaf(preselectFile.target).slice(0,120) : ''),{maxLength:120,required:true,placeholder:'Название сессии'});
     const projectSelect = select(hub.projects().map((entry) => [entry.id,entry.title]),projectId,
       {onchange:(event) => hub.go('live',event.target.value)});
     replace(lobby,el('h2',null,'FHub Live'),row(label('Проект',projectSelect),
@@ -583,7 +587,7 @@ function createScreen(hub, project, target) {
       let avatar;
       try {
         const url=new URL(member?.avatar_url);
-        if (url.protocol==='https:' && url.hostname.endsWith('.supabase.co')) avatar=el('img',{src:url.href,class:'fh-live-avatar',alt:''});
+        if (url.protocol==='https:' && (url.hostname.endsWith('.supabase.co') || url.host==='16c0d51e8c6d8e76fa515c676ad928de.supa.tatnet.cloud')) avatar=el('img',{src:url.href,class:'fh-live-avatar',alt:''});
       } catch { /* The status indicator also identifies a member without an avatar. */ }
       return row(avatar,badge('●','online'),el('strong',null,hub.memberName(person.member_id)),
       person.cursor_data?.path && button(leaf(person.cursor_data.path),handle(async()=>{

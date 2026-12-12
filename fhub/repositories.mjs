@@ -95,8 +95,9 @@ export function repositories(hub) {
     filter.source = target;
     hub.render();
   }
-  return stack(row(button('GitHub', () => change('github'), source === 'github', { 'aria-pressed': String(source === 'github') }),
-    button('Хранилище FHub', () => change('storage'), source === 'storage', { 'aria-pressed': String(source === 'storage') })),
+  return stack(el('header', { class: 'fh-heading' }, el('h2', null, 'Репозитории'),
+    el('nav', { class: 'fh-source-tabs', 'aria-label': 'Источник файлов' }, button('Код GitHub', () => change('github'), source === 'github', { 'aria-pressed': String(source === 'github') }),
+    button('Хранилище FHub', () => change('storage'), source === 'storage', { 'aria-pressed': String(source === 'storage') }))),
   source === 'github' ? githubWorkspace(hub) : storageRepositories(hub));
 }
 

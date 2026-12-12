@@ -1,0 +1,289 @@
+:root {
+  color-scheme: dark;
+  --bg: #0c111a;
+  --panel: #111925;
+  --panel2: #151f2c;
+  --card: #131d2b;
+  --text: #edf3fa;
+  --muted: #a3b2c6;
+  --accent: #82cefa;
+  --ok: #61d6a5;
+  --offline: #66788e;
+  --border: #263648;
+  --hover: #263951;
+  --shadow: 0 20px 60px #06091199;
+  --ease: cubic-bezier(.2, .75, .3, 1);
+  --fast: 140ms;
+  --r: 12px;
+}
+* { box-sizing: border-box }
+html, body { height: 100% }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, 'Segoe UI', sans-serif }
+button, input, select, textarea { font: inherit }
+button { color: inherit; cursor: pointer }
+[hidden], .hidden { display: none !important }
+.muted { color: var(--muted) }
+.app { display: grid; grid-template-columns: clamp(165px, 17vw, 224px) minmax(0, 1fr); height: 100vh }
+.sidebar {
+  display: flex; flex-direction: column; min-height: 0; overflow: auto;
+  padding: clamp(14px, 2vw, 24px) 12px 16px; background: #101824; border-right: 1px solid var(--border)
+}
+.brand { display: flex; gap: 10px; align-items: center; padding: 0 6px 21px }
+.brand img { width: 35px; height: 35px; border-radius: 9px }
+.brand strong { font-size: 15px; letter-spacing: -.3px; white-space: nowrap }
+.nav { display: grid; align-content: start; gap: 5px }
+.nav-btn {
+  display: flex; align-items: center; gap: 10px; text-align: left; min-height: 42px;
+  padding: 8px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--muted)
+}
+.nav-btn .nav-mark { width: 18px; text-align: center; color: var(--accent); flex: 0 0 18px }
+.nav-btn.active { color: var(--text); background: #203449; border-color: #375875 }
+.nav-btn[hidden] { display: none }
+.side-note { margin-top: auto; padding: 20px 6px 3px; font-size: 11px; color: var(--muted) }
+.content { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain }
+.topbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 64px; padding: 10px clamp(16px, 3vw, 38px); border-bottom: 1px solid var(--border)
+}
+.title { font-size: 14px; font-weight: 650 }
+.chip {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--panel2)
+}
+.chip-ava {
+  display: grid; place-items: center; flex: 0 0 27px; width: 27px; height: 27px; overflow: hidden;
+  border-radius: 50%; background: #20394c; color: #b6e4ff; font-weight: 700
+}
+.chip-ava img, .friend-dot img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 50% }
+.chip-name { max-width: 160px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#launcherGame:not([hidden]) { display: grid; align-content: start; gap: 14px; padding: clamp(16px, 3vw, 38px); width: min(100%, 1500px); margin-inline: auto }
+.hero {
+  position: relative; isolation: isolate; display: flex; align-items: end; min-width: 0;
+  min-height: clamp(284px, 52vh, 550px); border: 1px solid var(--border);
+  border-radius: 18px; background: #09121b; overflow: hidden
+}
+.hero-art, .hero::after { position: absolute; z-index: -1; inset: 0; pointer-events: none }
+.hero-art { opacity: 0; background: center / cover no-repeat; transition: opacity 210ms var(--ease) }
+.hero-art.novel { background-image: url('./assets/novel.jpg') }
+.hero-art.cards { background-image: url('./assets/cards.jpg'); background-position: right center }
+.hero[data-game=novel] .novel, .hero[data-game=cards] .cards { opacity: 1 }
+.hero::after { content: ''; background: linear-gradient(90deg, #08111bf2 0%, #09121bb0 36%, #09121b10 78%), linear-gradient(0deg, #08111bea, transparent 70%) }
+.hero-copy { display: grid; justify-items: start; gap: 12px; position: relative; padding: clamp(20px, 4vw, 48px); width: min(78%, 660px) }
+.info-title { margin: 0; color: #fff; font-size: clamp(30px, 5vw, 65px); line-height: 1; letter-spacing: -.045em; overflow-wrap: anywhere }
+.info-text { margin: 0; color: #d3deeb; font-size: clamp(13px, 1.4vw, 16px); width: min(100%, 360px) }
+.btn, .play, .tab {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px;
+  padding: 7px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer
+}
+.play, .btn.primary { background: #a0dbfa; border-color: #a0dbfa; color: #071724; font-weight: 700 }
+.play { margin-top: 5px; padding: 9px 18px; min-height: 43px }
+.row, .install-strip, .save-actions { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; min-width: 0 }
+.game-tools { display: grid; gap: 12px }
+.game-install { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center }
+.install-strip { flex: 1 1 330px }
+.game-install #gameInstallStatus { flex: 1 1 135px; overflow-wrap: anywhere }
+.save-section { display: grid; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px }
+.save-section[hidden] { display: none }
+.save-section h2, .game-tools h2 { margin: 0; font-size: 13px; font-weight: 650 }
+.save-actions .select { min-width: 105px }
+.save-file-name { max-width: 190px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.download-progress { display: grid; gap: 5px; min-width: min(140px, 100%); flex: 1 1 180px }
+.download-progress-top { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums }
+.download-progress-top b { color: var(--text) }
+.download-progress-track { height: 5px; border-radius: 999px; background: #27394b; overflow: hidden }
+.download-progress-fill { display: block; width: 0%; height: 100%; border-radius: inherit; background: var(--accent); transition: width 180ms linear }
+.input, .select {
+  min-height: 36px; min-width: 0; max-width: 100%; padding: 7px 10px;
+  background: #0c1420; color: var(--text); border: 1px solid #35485e; border-radius: 8px
+}
+.input::file-selector-button { margin-right: 8px; border: 0; border-radius: 5px; padding: 4px 7px; background: #23384d; color: var(--text); cursor: pointer }
+.login-form .input { display: block; width: 100%; margin-top: 5px }
+.login-form label { color: var(--muted) }
+.modal {
+  width: min(865px, calc(100vw - 36px)); max-height: calc(100dvh - 40px); overflow: auto;
+  padding: 16px; margin: auto; border: 1px solid #3b5068; border-radius: 16px;
+  background: var(--panel); color: var(--text); box-shadow: var(--shadow);
+  overscroll-behavior: contain; scrollbar-gutter: stable
+}
+.acc-grid, .friend-dialog .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 12px }
+.card { min-width: 0; padding: 13px; border: 1px solid var(--border); border-radius: var(--r); background: var(--card); overflow-wrap: anywhere }
+.card h4 { margin: 0 0 8px; font-size: 13px; font-weight: 670 }
+.card .row .input:not([type=file]) { flex: 1 1 130px }
+.avatar { position: relative; flex: 0 0 64px; width: 64px; height: 64px; border-radius: 50%; background: #182b3d; overflow: hidden }
+.status, .friend-dialog .dot { position: absolute; right: 2px; bottom: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ok); border: 2px solid var(--card) }
+.edit-row, .friends-row, .friend-left, .friend-dialog .head { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.edit-row { flex-wrap: wrap }
+.editor { display: grid; gap: 8px; margin-top: 10px }
+.friend-dot, .friend-ava { position: relative; flex: 0 0 30px; width: 30px; height: 30px; border-radius: 50%; background: #23384d; border: 1px solid var(--border) }
+.friend-ava img { border-radius: inherit }
+.friend-dot .s, .friend-dot-s { position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--offline); border: 1px solid var(--card) }
+.games .item, .comments .item, .friend-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px; border-radius: 7px; background: var(--panel2); border: 1px solid var(--border); margin-top: 6px }
+.friends-list { display: grid; gap: 4px; margin-top: 8px }
+.friends-list .friend-item { width: 100%; text-align: left }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; padding-bottom: 12px }
+.tab.active { color: var(--text); background: #203449; border-color: #416986 }
+.friend-menu { position: fixed; inset: auto; margin: 0; padding: 5px; min-width: 150px; border: 1px solid #3b5068; border-radius: 9px; background: var(--panel2); color: var(--text); box-shadow: var(--shadow) }
+.friend-menu button { display: block; width: 100%; text-align: left; background: transparent; padding: 7px; border: 0; border-radius: 6px }
+.friend-dialog .head { margin-bottom: 10px }
+.friend-dialog .ava { position: relative; flex: 0 0 54px; width: 54px; height: 54px; border-radius: 50%; background: var(--panel2); overflow: hidden }
+#serverDiagnostics { margin-top: 10px; overflow-wrap: anywhere }
+#publicBetaUpdates { margin-top: 12px }
+.launcher-notices {
+  position: fixed; inset: auto 16px 16px auto; z-index: 20; pointer-events: none;
+  width: min(360px, calc(100vw - 32px)); display: grid; gap: 6px
+}
+.launcher-notice { background: #192b3b; color: var(--text); border: 1px solid #476782; border-radius: 9px; padding: 9px 12px; box-shadow: 0 6px 24px #0007; overflow-wrap: anywhere }
+.launcher-notice.error { background: #39232c; border-color: #865461 }
+@media (max-width: 700px) {
+  .app { grid-template-columns: 70px minmax(0, 1fr) }
+  .sidebar { padding-inline: 8px }
+  .brand { justify-content: center; padding-inline: 0 }
+  .brand strong, .nav-label, .side-note { display: none }
+  .nav-btn { justify-content: center; padding-inline: 0 }
+  .hero-copy { width: 95% }
+  .acc-grid, .friend-dialog .grid { grid-template-columns: minmax(0, 1fr) }
+}
+@media (max-height: 650px) {
+  .topbar { min-height: 50px }
+  #launcherGame:not([hidden]) { padding-block: 15px }
+}
+
+/* Shared interaction styles for the launcher and FHub. Monaco owns its inputs. */
+:is(.btn, .play, .tab, .chip, .nav-btn, .friend-item, .friend-menu button, .fh-button, .fh-nav-item) {
+  transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease),
+    color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), transform 90ms var(--ease)
+}
+:is(.btn, .tab, .chip, .nav-btn, .friends-list button, .friend-menu button):not(:disabled):hover { background: var(--hover); border-color: #47627b; color: var(--text) }
+:is(.play, .btn.primary):not(:disabled):hover { background: #c1e9ff; border-color: #c1e9ff; color: #071724 }
+:is(.btn, .play, .tab, .chip, .nav-btn, .friend-item, .fh-button, .fh-nav-item):not(:disabled):active { transform: translateY(1px) }
+:is(button, a, input, select, textarea, summary, label.btn:focus-within):not(.monaco-editor *):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px
+}
+label.btn:focus-within { outline: 2px solid var(--accent); outline-offset: 3px }
+:is(button, input, select, textarea):disabled { opacity: .55; cursor: not-allowed }
+:is(.input, .select, #fhubWorkspace :is(input:not([type=checkbox]), select, textarea)):not(.monaco-editor *) {
+  transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease)
+}
+:is(.input, .select, #fhubWorkspace :is(input, select, textarea)):not(.monaco-editor *):focus {
+  border-color: #70bde9; box-shadow: 0 0 0 3px #82cefa26; outline-offset: 1px
+}
+:is(.input, #fhubWorkspace :is(input, textarea))::placeholder { color: #97a8be; opacity: 1 }
+:is(.input, .select, #fhubWorkspace :is(input, select, textarea))[aria-invalid=true]:not(.monaco-editor *) {
+  border-color: #e58b97; box-shadow: 0 0 0 3px #ed91a126
+}
+button[aria-busy=true] { opacity: .8 }
+:is(button, .fh-loading-label)[aria-busy=true]::before {
+  content: ''; width: 13px; height: 13px; border: 2px solid currentColor; border-inline-end-color: transparent;
+  border-radius: 50%; display: inline-block; flex: 0 0 13px; vertical-align: -.1em; animation: launcher-spin 700ms linear infinite
+}
+.fh-loading-label[aria-busy=true]::before { margin-right: 7px }
+@keyframes launcher-spin { to { transform: rotate(360deg) } }
+@keyframes launcher-fade-in { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: translateY(0) } }
+
+#fhubWorkspace {
+  position: relative; --fh-base: var(--bg); --fh-surface: var(--card); --fh-raised: var(--panel2);
+  --fh-line: var(--border); --fh-accent: var(--accent); --fh-muted: var(--muted); --fh-text: var(--text);
+  --fh-green: var(--ok)
+}
+.fh-top, .fh-nav { background: var(--panel) }
+.fh-top { align-items: center; padding: 10px 14px }
+.fh-nav { padding: 10px 7px }
+.fh-nav-item { border-radius: 8px; min-height: 34px }
+.fh-nav-item:hover, .fh-nav-item.selected { background: #203449 }
+.fh-pane, .fh-metric, .fh-lane, .fh-task { border-radius: var(--r) }
+.fh-pane { padding: 13px }
+.fh-task { border-radius: 8px; transition: background-color var(--fast), border-color var(--fast) }
+.fh-task:hover { border-color: #486482 }
+.fh-content { padding: clamp(12px, 2vw, 22px) }
+.fh-button { min-height: 30px; border-radius: 8px }
+.fh-button.primary { background: #a0dbfa; color: #071724; border-color: #a0dbfa; font-weight: 650 }
+.fh-button.primary:not(:disabled):hover { background: #c1e9ff; color: #071724; border-color: #c1e9ff }
+.fh-dialog { border-radius: 15px; background: var(--panel); box-shadow: var(--shadow) }
+.fh-message {
+  position: absolute; z-index: 4; bottom: 12px; right: 12px;
+  max-width: min(390px, calc(100% - 24px)); border: 1px solid #476782;
+  border-radius: 9px; box-shadow: 0 6px 24px #0007; pointer-events: none
+}
+.fh-message.error { border-color: #865461 }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.modal, .fh-dialog, .friend-menu) {
+    opacity: 0; transform: translateY(5px);
+    transition: opacity 155ms var(--ease), transform 155ms var(--ease), display 155ms allow-discrete, overlay 155ms allow-discrete
+  }
+  :is(.modal, .fh-dialog)[open], .friend-menu:popover-open { opacity: 1; transform: translateY(0); animation: none }
+  :is(.modal, .fh-dialog)::backdrop {
+    background: #050a13aa; opacity: 0;
+    transition: opacity 155ms var(--ease), display 155ms allow-discrete, overlay 155ms allow-discrete
+  }
+  :is(.modal, .fh-dialog)[open]::backdrop { opacity: 1 }
+  @starting-style {
+    :is(.modal, .fh-dialog)[open], .friend-menu:popover-open { opacity: 0; transform: translateY(5px) }
+    :is(.modal, .fh-dialog)[open]::backdrop { opacity: 0 }
+  }
+  .launcher-notice, #fhubWorkspace:not([hidden]), details[open] > :is(.fh-row, .fh-stack, .fh-form) {
+    animation: launcher-fade-in 155ms var(--ease)
+  }
+  .launcher-notice { transition: opacity 140ms var(--ease), transform 140ms var(--ease) }
+  .fh-message { transition: opacity 140ms var(--ease), display 140ms allow-discrete }
+  .fh-message[hidden] { opacity: 0 }
+  @starting-style { .fh-message:not([hidden]) { opacity: 0 } }
+  .launcher-notice.leaving { opacity: 0; transform: translateY(4px) }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app :not(.monaco-editor *), .app :not(.monaco-editor *)::before, .modal, .modal *, .friend-menu,
+  .launcher-notice, .fh-call-panel, .fh-call-mini, dialog::backdrop {
+    animation-duration: 0s !important; transition-duration: 0s !important
+  }
+  .modal button[aria-busy=true]::before { animation-duration: 0s }
+}
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap
+}
+:is(.nav-btn, .tab).active:not(:disabled):hover { background: #29455e }
+button[data-game-busy]:not([aria-busy]) { opacity: .65 }
+label.btn { position: relative }
+:is(.select, #fhubWorkspace select):not([multiple]):not([size]) {
+  appearance: none;
+  padding-inline-end: 30px;
+  min-height: 34px;
+  line-height: 1.4;
+  background-image: linear-gradient(45deg, transparent 50%, #a3b2c6 50%),
+    linear-gradient(135deg, #a3b2c6 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat
+}
+.play[data-status-check]:not([aria-busy])::before {
+  content: ''; width: 13px; height: 13px; border: 2px solid currentColor; border-inline-end-color: transparent;
+  border-radius: 50%; display: inline-block; flex: 0 0 13px; animation: launcher-spin 700ms linear infinite
+}
+/* Keep the account tabs in the same position as their content changes height. */
+#modal {
+  inset-block-start: clamp(22px, 16vh, 140px);
+  margin-block: 0 auto;
+  max-height: calc(100dvh - clamp(22px, 16vh, 140px) - 16px);
+}
+#fhubWorkspace :is(.fh-row, .fh-heading) > input:is(:not([type]), [type=text], [type=search], [type=email], [type=url], [type=password]):not(.monaco-editor *) {
+  width: min(225px, 100%);
+  min-height: 32px;
+}
+
+.distribution-panel[hidden], .update-indicator[hidden], .distribution-update [hidden],
+.distribution-actions [hidden] { display: none }
+.distribution-panel { display: grid; gap: 12px; margin-block: 14px }
+.distribution-panel h2, .distribution-release h3 { margin: 0 }
+.distribution-panel p { margin: 0 }
+.distribution-path { overflow-wrap: anywhere }
+.distribution-actions { display: flex; flex-wrap: wrap; gap: 8px }
+.distribution-history summary { cursor: pointer; color: var(--accent, #8bd1fa); padding-block: 8px }
+.distribution-release { padding: 14px 0; border-top: 1px solid #293b4e; overflow-wrap: anywhere }
+.distribution-release ul { margin-block: 4px 12px }
+.distribution-update { width: min(520px, calc(100vw - 32px)); padding: 20px; color: #e8f4ff }
+.distribution-update h2 { margin-top: 0 }
+.distribution-update progress { width: 100%; margin-bottom: 12px }
+.update-notes { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 32vh; overflow-y: auto }
+.update-indicator { color: #b7e5ff; margin: 6px 12px }
+@media (prefers-reduced-motion: no-preference) {
+  .distribution-update[open], .distribution-history[open] .distribution-release { animation: launcher-fade-in 155ms ease-out }
+}

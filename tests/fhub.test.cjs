@@ -150,3 +150,90 @@ test('FHub explains network errors without masking an actionable permission erro
   assert.match(workspaceError(new Error('Request timed out')), /вовремя/);
   assert.equal(workspaceError(new Error('Файл недоступен')), 'Файл недоступен');
 });
+
+test('TatNet uses the same public config for Launcher and FHub and isolates legacy service overrides', () => {
+  const { resolveFHubConfig } = require('../fhub/config.cjs');
+  const { TATNET_URL, SUPABASE_URL, resolveLauncherAuth } = require('../fhub/launcher-auth.cjs');
+  const env = {
+    FRAKTUM_SUPABASE_BACKEND: 'tatnet',
+    FRAKTUM_TATNET_SUPABASE_URL: TATNET_URL + '/',
+    FRAKTUM_TATNET_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_for_test',
+    FHUB_SUPABASE_URL: 'https://other.example.org',
+    FHUB_SUPABASE_STORAGE_URL: 'https://other.example.org/storage/v1',
+  };
+  assert.deepEqual(resolveLauncherAuth(env), {
+    backend: 'tatnet', url: TATNET_URL, key: 'sb_publishable_for_test',
+  });
+  assert.deepEqual(resolveFHubConfig(config, env), {
+    url: TATNET_URL, key: 'sb_publishable_for_test', sharedAuth: true,
+  });
+  assert.equal(resolveLauncherAuth({ ...env, FRAKTUM_SUPABASE_BACKEND: 'legacy' }).url, SUPABASE_URL);
+  assert.throws(() => resolveLauncherAuth({ ...env, FRAKTUM_SUPABASE_BACKEND: 'typo' }));
+  assert.throws(() => resolveFHubConfig(config, { ...env, FRAKTUM_TATNET_SUPABASE_URL: 'https://other.example.org' }));
+  assert.throws(() => resolveLauncherAuth({ ...env, FRAKTUM_TATNET_SUPABASE_PUBLISHABLE_KEY: '' }));
+  for (const key of ['sb_secret_for_test', `x.${Buffer.from('{"role":"service_role"}').toString('base64url')}.x`]) {
+    assert.throws(() => resolveLauncherAuth({ ...env, FRAKTUM_TATNET_SUPABASE_PUBLISHABLE_KEY: key }));
+  }
+});
+
+test('TatNet can route only GitHub and ICE to the configured HTTPS functions origin', () => {
+  const { resolveFHubConfig, functionsRequestUrl } = require('../fhub/config.cjs');
+  const env = {
+    FRAKTUM_SUPABASE_BACKEND: 'tatnet',
+    FRAKTUM_TATNET_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_for_test',
+    FRAKTUM_TATNET_FUNCTIONS_ORIGIN: 'https://functions.example.org/',
+  };
+  const tatnet = resolveFHubConfig(config, env);
+  for (const name of ['fhub-github', 'fhub-comms-ice']) {
+    const path = '/functions/v1/' + name;
+    assert.equal(functionsRequestUrl(tatnet.url + path, tatnet), 'https://functions.example.org' + path);
+  }
+  for (const path of ['/functions/v1/fhub-session', '/functions/v1/fhub-github/extra',
+    '/functions/v1/fhub-github?token=example', '/auth/v1/user', '/rest/v1/fhub_entries',
+    '/storage/v1/object/file', '/realtime/v1/websocket']) {
+    const url = tatnet.url + path;
+    assert.equal(functionsRequestUrl(url, tatnet), url);
+  }
+  const foreign = 'https://other.example.org/functions/v1/fhub-github';
+  assert.equal(functionsRequestUrl(foreign, tatnet), foreign);
+  for (const origin of ['http://functions.example.org', 'https://a:b@functions.example.org',
+    'https://functions.example.org/api', 'https://functions.example.org/?q=1']) {
+    assert.throws(() => resolveFHubConfig(config, { ...env, FRAKTUM_TATNET_FUNCTIONS_ORIGIN: origin }));
+  }
+  assert.equal(resolveFHubConfig(config, { ...env, FRAKTUM_SUPABASE_BACKEND: 'legacy' }).functionsOrigin, undefined);
+});
+
+test('migration build starts on TatNet without environment variables and uses public endpoints', () => {
+  const { resolveLauncherAuth, isPublicSupabaseKey, TATNET_URL, TATNET_TEST } = require('../fhub/launcher-auth.cjs');
+  const { resolveFHubConfig, functionsRequestUrl } = require('../fhub/config.cjs');
+  const launcher = resolveLauncherAuth({}, true);
+  assert.equal(launcher.backend, 'tatnet');
+  assert.equal(launcher.url, TATNET_URL);
+  assert.ok(isPublicSupabaseKey(launcher.key));
+  const service = resolveFHubConfig({}, {}, true);
+  assert.equal(service.key, launcher.key);
+  assert.equal(service.commsStun, 'stun:fraktum-fhub.duckdns.org:3478');
+  assert.equal(functionsRequestUrl(TATNET_URL + '/functions/v1/fhub-github', service),
+    'https://fraktum-fhub.duckdns.org/functions/v1/fhub-github');
+  assert.equal(TATNET_TEST.turn, 'turn:fraktum-fhub.duckdns.org:3478');
+  assert.equal(resolveLauncherAuth({}, false).backend, 'legacy');
+  assert.throws(() => resolveLauncherAuth({ FRAKTUM_TATNET_SUPABASE_PUBLISHABLE_KEY: 'sb_secret_for_test' }, true));
+});
+
+test('STUN diagnostics accepts only a binding response from the matching transaction', async (t) => {
+  const { createSocket } = require('node:dgram');
+  const { checkStun } = require('../fhub/diagnostics.cjs');
+  const server = createSocket('udp4');
+  await new Promise(resolve => server.bind(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  let matches = false;
+  server.on('message', (request, info) => {
+    const response = Buffer.from(request);
+    response.writeUInt16BE(0x0101);
+    if (!matches) response[8] ^= 0xff;
+    server.send(response, info.port, info.address);
+  });
+  assert.equal(await checkStun('127.0.0.1', server.address().port, 100), false);
+  matches = true;
+  assert.equal(await checkStun('127.0.0.1', server.address().port), true);
+});

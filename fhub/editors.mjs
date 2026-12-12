@@ -4,6 +4,7 @@ import {
 import { area, badge, button, el, field, label, markdown, muted, row, select, simpleList, stack } from './ui.mjs';
 
 import { mentionPicker } from './collaboration.mjs';
+import { taskBody, taskCategories, taskDescription } from './task-category.mjs';
 
 const choices = (values) => values.map((value) => [value, value]);
 const optional = (items, empty = 'Не выбрано') => [['', empty], ...items];
@@ -118,8 +119,12 @@ export function editEntry(hub, kind, existing, defaults = {}) {
     required: scoped, disabled: Boolean(existing || defaults.parent),
   });
   if (scoped) form.append(label('Проект', project));
-  const body = area(entry.body || defaults.body || '', { maxLength: 100000, rows: kind === 'document' ? 13 : 4 });
+  const originalBody = entry.body || defaults.body || '';
+  const taskContent = kind === 'task' ? taskDescription(originalBody) : null;
+  const body = area(taskContent?.description ?? originalBody, { maxLength: 100000, rows: kind === 'document' ? 13 : 4 });
   if (spec.body) form.append(label(spec.body, body));
+  const category = taskContent && select(optional(choices(taskCategories), 'Без категории'), taskContent.category);
+  if (category) form.append(label('Категория', category));
   if (kind === 'document') {
     const preview = el('details', null, el('summary', null, 'Предпросмотр Markdown'));
     preview.addEventListener('toggle', () => { if (preview.open) refresh(); });
@@ -129,6 +134,10 @@ export function editEntry(hub, kind, existing, defaults = {}) {
   }
 
   const controls = [];
+  const taskDetails = kind === 'task' && el('details', { class: 'fh-task-details', open: Boolean(existing?.attrs.criteria || existing?.attrs.blocked_reason || existing?.attrs.prompt) },
+    el('summary', null, 'Критерии, блокировки и промт'));
+  const detailBody = taskDetails && stack();
+  if (taskDetails) taskDetails.append(detailBody);
   const grid = el('div', { class: 'fh-form-grid' });
   for (const [key, name, type, fallback = '', maxLength] of spec.fields) {
     const value = entry.attrs[key] ?? fallback;
@@ -153,9 +162,10 @@ export function editEntry(hub, kind, existing, defaults = {}) {
     else control = field(key === 'version' && kind === 'journal' && !existing ? hub.project(project.value)?.attrs.version || '' : value,
       { type: type === 'github' ? 'url' : type, required: type === 'github', maxLength });
     controls.push([key, control]);
-    (type === 'textarea' ? form : grid).append(label(name, control));
+    (type === 'textarea' ? detailBody || form : grid).append(label(name, control));
   }
   if (grid.childElementCount) form.append(grid);
+  if (taskDetails) form.append(taskDetails);
   const subtasks = kind === 'task' ? subtaskEditor(entry.attrs.subtasks || []) : null;
   if (subtasks) form.append(subtasks.node);
 
@@ -176,8 +186,10 @@ export function editEntry(hub, kind, existing, defaults = {}) {
     }
     related(true);
     project.addEventListener('change', () => { mentions.values.clear(); mentions.refresh(); related(false); });
-    form.append(el('div', { class: 'fh-form-grid' }, label('Зависит от задач', dependencies), label('Связанные документы', documents)),
-      muted('Для выбора нескольких записей удерживайте Ctrl или ⌘.'), mentions.node);
+    form.append(el('details', { class: 'fh-task-details', open: Boolean(entry.attrs.dependencies?.length || entry.attrs.documents?.length || entry.attrs.mentions?.length) },
+      el('summary', null, 'Связи и участники'), stack(
+        el('div', { class: 'fh-form-grid' }, label('Зависит от задач', dependencies), label('Связанные документы', documents)),
+        muted('Для выбора нескольких записей удерживайте Ctrl или ⌘.'), mentions.node)));
   }
 
   let task;
@@ -200,6 +212,8 @@ export function editEntry(hub, kind, existing, defaults = {}) {
   const attachments = spec.attachments ? attachmentsEditor(hub, entry, { project, title }) : null;
   if (attachments) form.append(attachments.node);
   hub.form(existing ? `Редактировать · ${spec.name}` : `Создать · ${spec.name}`, form, async () => {
+    const storedBody = category ? taskBody(category.value, body.value) : body.value;
+    if (storedBody.length > 100000) throw new Error('Описание вместе с категорией длиннее 100 000 символов.');
     const attrs = Object.fromEntries(controls.map(([key, control]) => [key, control.value.trim()]));
     if (subtasks) {
       attrs.subtasks = subtasks.values.map(({ text, done }) => ({ text: text.trim(), done }));
@@ -209,10 +223,12 @@ export function editEntry(hub, kind, existing, defaults = {}) {
       attrs.archived = Boolean(entry.attrs.archived && attrs.status === 'done');
     }
     if (attachments) attrs.attachments = await attachments.values();
-    return hub.save({
-      ...entry, title: title.value.trim(), body: body.value, attrs,
+    const saved = await hub.save({
+      ...entry, title: title.value.trim(), body: storedBody, attrs,
       project_id: scoped ? project.value : null, parent_id: task ? task.value || null : entry.parent_id,
     });
+    if (kind === 'task') hub.toast(existing ? 'Изменения задачи сохранены' : 'Задача создана');
+    return saved;
   }, 'Сохранить', existing?.project_id || defaults.project || hub.projectId);
 }
 
@@ -246,13 +262,13 @@ export function showHistory(hub, entry, restoreMarkdown = false) {
 }
 
 export function editMember(hub, existing) {
-  const availableRoles = Object.entries(roles).filter(([role]) => hub.member.role === 'owner' || !['owner', 'admin'].includes(role));
+  const availableRoles = Object.entries(roles).filter(([role]) => role !== 'owner' && (role !== 'admin' || hub.member.role === 'owner'));
   const memberId = field(existing?.id, { required: true, disabled: Boolean(existing), maxLength: 36, placeholder: 'UUID аккаунта лаунчера' });
   const name = field(existing?.name, { required: true, maxLength: 100 });
-  const role = select(availableRoles, existing?.role || 'developer');
+  const role = select(availableRoles, existing?.role || 'observer');
   const active = field('', { type: 'checkbox', checked: existing?.active ?? true });
   const form = el('form', { class: 'fh-form' }, label('UUID аккаунта лаунчера', memberId), label('Имя в FHub', name),
-    label('Роль', role), el('label', { class: 'fh-check' }, active, 'Доступ включён'));
+    label('Роль', role), el('label', { class: 'fh-check' }, active, 'Доступ к FHub включён'));
   hub.form(existing ? 'Доступ сотрудника' : 'Приглашение сотрудника', form, () => hub.command('member', {
     id: memberId.value.trim(), name: name.value.trim(), role: role.value, active: active.checked,
   }));

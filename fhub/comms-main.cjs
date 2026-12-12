@@ -121,7 +121,13 @@ function createComms({ dialog, getWindow, launcherFile, desktopCapturer, Notific
       }
       if (!isCurrent() || getWindow()?.isDestroyed() || getWindow()?.isFocused()) return;
       const notification=new Notification({title:'FHub',body,silent:Boolean(current.status?.quiet)});
-      notification.on('click',()=>getWindow()?.show());
+      notification.on('click', () => {
+        const window = getWindow();
+        if (!window || window.isDestroyed()) return;
+        if (window.isMinimized()) window.restore();
+        window.show();
+        window.focus();
+      });
       notification.show();
     }).catch(()=>{});
   }
@@ -203,7 +209,7 @@ function createComms({ dialog, getWindow, launcherFile, desktopCapturer, Notific
     if (!isCurrent() || !isLauncher(frame)) throw new Error('Сеанс FHub завершён');
     if (op==='ice') {
       throttle(false);
-      const stun=getConfig()?.fhub?.commsStun;
+      const stun=session.config?.commsStun || getConfig()?.fhub?.commsStun;
       const local=typeof stun==='string' && /^stuns?:[A-Za-z0-9.[\]:-]+$/.test(stun) ? [{urls:stun}] : [];
       const {data:servers,error}=await session.client.functions.invoke('fhub-comms-ice',{body:context,timeout:6000});
       if (error || !Array.isArray(servers?.iceServers)) return {iceServers:local,turn:false};

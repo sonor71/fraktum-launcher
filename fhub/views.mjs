@@ -4,11 +4,14 @@ import {
   publicationTypes, roles, stages, visibleTasks,
 } from './domain.mjs';
 import { editEntry, editMember, showHistory } from './editors.mjs';
+import { taskDescription } from './task-category.mjs';
+import { openTaskImport } from './task-import-view.mjs';
+import { tcgBuilds } from './distribution-view.mjs';
 import { area, badge, button, el, field, label, link, markdown, meter, muted, pane, row, select, simpleList, stack } from './ui.mjs';
 
 import { shareTask } from './comms-view.mjs';
 import { liveTaskActions } from './live-view.mjs';
-import { githubJournal, githubTaskPane } from './github-view.mjs';
+import { githubJournal, githubTaskPane, manageGitHubProject } from './github-view.mjs';
 import { codexDialog, saveCodexResult, mentionPicker } from './collaboration.mjs';
 
 const newest = (items) => [...items].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
@@ -79,6 +82,7 @@ function discussion(hub, entry) {
 
 export function showTask(hub, entry) {
   const attrs = entry.attrs;
+  const { category, description } = taskDescription(entry.body);
   const writable = hub.canWrite(entry.project_id);
   const subtasks = attrs.subtasks || [];
   const related = hub.entries('task', entry.project_id);
@@ -111,10 +115,10 @@ export function showTask(hub, entry) {
     }
   }));
   hub.dialog(entry.title, stack(
-    row(badge(priorities[attrs.priority], attrs.priority), hub.project(entry.project_id)?.title,
+    row(badge(priorities[attrs.priority], attrs.priority), category && badge(category), hub.project(entry.project_id)?.title,
       `Автор · ${hub.memberName(entry.author)}`, `Исполнитель · ${hub.memberName(attrs.assignee)}`,
       attrs.due && `Срок · ${attrs.due}`),
-    label('Статус', move), text(entry.body), subtasksPane,
+    label('Статус', move), text(description), subtasksPane,
     blocking.length && pane('Заблокировано', simpleList(blocking, (reason) => reason)),
     dependencies.length && pane('Зависимости', simpleList(dependencies, (task) =>
       row(entryButton(task, () => showTask(hub, task)), badge(stages[task.attrs.status])))),
@@ -222,6 +226,7 @@ export function projects(hub) {
       button('Документация', () => hub.go('knowledge')), button('Журнал', () => hub.go('journal')),
       button('Скопировать контекст', () => hub.copyContext(project)),
       hub.manager() && button('Редактировать', () => editEntry(hub, 'project', project)),
+      hub.manager() && active && button('Настройки GitHub', () => manageGitHubProject(hub, project.id)),
       hub.manager() && active && button('Архивировать', () => hub.confirm('Архивировать проект', `Архивировать «${project.title}»?`,
         () => hub.save({ ...project, attrs: { ...project.attrs, status: 'archived' } }))))),
     el('div', { class: 'fh-columns' },
@@ -231,7 +236,8 @@ export function projects(hub) {
       hub.manager() && button('Управлять доступом', () => hub.go('team'))),
       pane('История проекта', simpleList(hub.data.activity.filter((event) => event.project_id === project.id).slice(0, 6), (event) =>
         activityLine(hub, event)), button('Редакции проекта', () => showHistory(hub, project))),
-    ), button('Все проекты', () => hub.chooseProject('')),
+    ), /^fraktum[ -]+tcg(?:[ -]+alfa)?$/i.test(project.title.trim()) && hub.canWrite(project.id) && tcgBuilds(hub, project),
+    button('Все проекты', () => hub.chooseProject('')),
   ) : cards.length ? el('div', { class: 'fh-columns' }, cards) : blank('Проекты появятся после создания или выдачи доступа'));
 }
 
@@ -248,15 +254,17 @@ export function tasks(hub) {
   }), title);
   const board = el('div', { class: 'fh-board' });
   board.replaceChildren(...lanes());
-  return stack(heading('Задачи', writable && button('Новая задача', () =>
-    editEntry(hub, 'task', null, { project: effective.project === '*' ? '' : effective.project }), true)),
-  row(search, button(filter.member === hub.member.id ? 'Все исполнители' : 'Мои задачи', () => {
+  const targetProject = effective.project === '*' ? '' : effective.project;
+  return el('div', { class: 'fh-stack fh-tasks' }, heading('Задачи',
+    writable && button('Импорт задач', () => openTaskImport(hub, targetProject)),
+    writable && button('Новая задача', () => editEntry(hub, 'task', null, { project: targetProject }), true)),
+  el('div', { class: 'fh-row fh-task-search' }, search, button('Мои задачи', () => {
     filter.member = filter.member === hub.member.id ? '' : hub.member.id;
     hub.render();
-  }), switchFilter('overdue', 'Просроченные'), switchFilter('archived', 'Архив'),
+  }, filter.member === hub.member.id, { 'aria-pressed': String(filter.member === hub.member.id) }), switchFilter('overdue', 'Просроченные'), switchFilter('archived', 'Архив'),
   select([['recent','По обновлению'], ['due','По сроку'], ['priority','По приоритету']], filter.sort || 'recent',
     { 'aria-label': 'Сортировка задач', onchange: set('sort') })),
-  el('div', { class: 'fh-form-grid fh-filters' },
+  el('div', { class: 'fh-form-grid fh-filters fh-task-filters' },
     control('member', 'Исполнитель', hub.data.members.map((member) => [member.id, member.name])),
     label('Проект', select(withAll(hub.projectId ? 'Выбранный проект' : 'Все', [
       ...(hub.projectId ? [['*', 'Все проекты']] : []), ...hub.projects().map((project) => [project.id, project.title]),
@@ -272,6 +280,7 @@ export function tasks(hub) {
         el('header', null, el('h3', null, name), badge(cards.length)), cards.length ? cards.map((task) => {
           const editable = hub.canWrite(task.project_id) && !task.attrs.archived;
           const attrs = task.attrs;
+          const { category } = taskDescription(task.body);
           const percent = progress(attrs.subtasks || [], (subtask) => subtask.done);
           return el('article', { class: 'fh-task', draggable: editable,
             ondragstart: (event) => {
@@ -280,9 +289,12 @@ export function tasks(hub) {
                 event.dataTransfer.effectAllowed = 'move';
               }
             } },
-          entryButton(task, () => showTask(hub, task)),
-          row(badge(priorities[attrs.priority], attrs.priority), percent !== null && badge(`${percent}%`), blockers(task, hub.entries('task', task.project_id)).length > 0 && badge('Заблокирована', 'high')),
-          muted(hub.project(task.project_id)?.title), muted(hub.memberName(attrs.assignee)), attrs.due && el('time', null, attrs.due));
+          el('div', { class: 'fh-task-project' }, hub.project(task.project_id)?.title || 'Без проекта'),
+          button(task.title, () => showTask(hub, task), false, { class: 'fh-entry-link fh-task-title' }),
+          row(badge(priorities[attrs.priority], attrs.priority), category && badge(category), percent !== null && badge(`Подзадачи · ${percent}%`),
+            blockers(task, hub.entries('task', task.project_id)).length > 0 && badge('Заблокирована', 'high')),
+          el('footer', { class: 'fh-row fh-task-meta' }, muted(hub.memberName(attrs.assignee)),
+            attrs.due && el('time', { dateTime: attrs.due }, date(attrs.due))));
         }) : muted('Нет задач'));
       lane.addEventListener('dragover', (event) => {
         if (!event.dataTransfer.types.includes('application/x-fhub-task')) return;
@@ -299,9 +311,13 @@ export function tasks(hub) {
         const [id, revision] = event.dataTransfer.getData('application/x-fhub-task').split(':');
         const task = hub.entries('task').find((entry) => entry.id === id);
         if (task && hub.canWrite(task.project_id) && task.attrs.status !== status) {
-          hub.run(() => {
+          hub.run(async () => {
             if (task.revision !== Number(revision)) throw new Error('Задача изменилась во время перемещения. Повторите действие');
-            return hub.save({ ...task, attrs: { ...task.attrs, status } });
+            lane.setAttribute('aria-busy', 'true');
+            try {
+              await hub.save({ ...task, attrs: { ...task.attrs, status } });
+              hub.toast(`Задача перемещена в «${name}»`);
+            } finally { lane.removeAttribute('aria-busy'); }
           });
         }
       });
@@ -417,10 +433,11 @@ export function team(hub) {
   const manager = hub.manager();
   const project = hub.project(hub.projectId);
   const members = hub.data.members;
-  return stack(heading('Команда', manager && button('Пригласить сотрудника', () => editMember(hub), true)),
+  return stack(heading('Команда', manager && button('Управление пользователями', () => showAdminUsers(hub), true),
+    manager && button('Пригласить по UUID', () => editMember(hub))),
     project && muted(`Доступ к проекту «${project.title}»`),
     simpleList(members, (member) => {
-      const canEdit = manager && (hub.member.role === 'owner' || (member.id !== hub.member.id && !['owner', 'admin'].includes(member.role)));
+      const canEdit = canManageMember(hub, member);
       const managers = ['owner', 'admin'].includes(member.role);
       const granted = project && (managers || hub.hasGrant(member.id, project.id));
       const last = hub.data.activity.find((event) => event.actor === member.id && (!project || event.project_id === project.id));
@@ -435,6 +452,70 @@ export function team(hub) {
             await hub.refresh();
           }))));
     }, 'Сотрудники не добавлены'));
+}
+
+function canManageMember(hub, member) {
+  return hub.manager() && member.id !== hub.member.id && member.role !== 'owner'
+    && (member.role !== 'admin' || hub.member.role === 'owner');
+}
+
+function showAdminUsers(hub) {
+  const panel = stack();
+  const results = stack();
+  const query = field('', { type: 'search', maxLength: 160, placeholder: 'Имя, email или UUID' });
+  let page = 0;
+  let generation = 0;
+  const form = el('form', { class: 'fh-row', onsubmit: event => {
+    event.preventDefault();
+    page = 0;
+    void load();
+  } }, query, el('button', { type: 'submit', class: 'fh-button' }, 'Найти'));
+
+  async function load() {
+    const current = ++generation;
+    results.replaceChildren(muted('Загружаем пользователей…'));
+    try {
+      const items = await hub.command('adminUsers', { query: query.value.trim(), page });
+      if (current !== generation || !panel.isConnected) return;
+      results.replaceChildren(simpleList(items, person => row(
+        stack(person.name, muted(person.email || person.id), muted(person.id)),
+        badge(roles[person.role]), badge(person.active ? 'В FHub' : 'Без доступа'),
+        !person.confirmed && badge('Почта не подтверждена'),
+        canManageMember(hub, person) && button('Роль и доступ', () => editMember(hub, person)),
+      ), 'Пользователи не найдены'), row(
+        page > 0 && button('Назад', () => { page--; void load(); }),
+        items.length === 25 && button('Далее', () => { page++; void load(); })));
+    } catch (error) {
+      if (current === generation && panel.isConnected) results.replaceChildren(muted(hub.errorText(error)));
+    }
+  }
+
+  panel.append(form, row(button('Журнал доступа', () => showAdminAudit(hub))), results);
+  hub.dialog('Управление пользователями', panel, '');
+  void load();
+}
+
+function showAdminAudit(hub) {
+  const panel = stack();
+  const state = value => value ? [roles[value.role], value.active ? 'доступ включён' : 'доступ отключён'].filter(Boolean).join(', ') : '—';
+  async function load(before = null) {
+    panel.replaceChildren(muted('Загружаем журнал…'));
+    try {
+      const events = await hub.command('adminAudit', before);
+      if (!panel.isConnected) return;
+      panel.replaceChildren(simpleList(events, item => stack(
+        row(date(item.happened_at), badge(item.action === 'project' ? 'Проект' : 'FHub')),
+        muted(`Кто: ${item.actor || 'Оператор'} · Учётная запись: ${item.target}`),
+        item.project && muted(`Проект: ${item.project}`),
+        muted(`${state(item.previous)} → ${state(item.current_value)}`),
+      ), 'Записей пока нет'),
+      events.length === 25 ? button('Ранние записи', () => void load(events.at(-1).id)) : null);
+    } catch (error) {
+      if (panel.isConnected) panel.replaceChildren(muted(hub.errorText(error)));
+    }
+  }
+  hub.dialog('Журнал доступа', panel, '');
+  void load();
 }
 
 export function showMember(hub, person) {

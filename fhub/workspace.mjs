@@ -1,3 +1,6 @@
+import { callMicrophoneSetting } from './comms-call.mjs';
+import { sheets } from './sheets.mjs';
+import { aiManager, resetAIManager } from './ai-manager.mjs';
 import { intelligenceEvent, intelligenceView, resetIntelligence } from './intelligence-view.mjs';
 import { online, projectContext, roles } from './domain.mjs';
 import { ai, journal, knowledge, overview, projects, tasks, team, showTask, showPublication, showDocument, showAI, showMember } from './views.mjs';
@@ -17,12 +20,27 @@ const userChip = document.querySelector('#userChip');
 const launcherTopbar = userChip.parentElement;
 const gameButtons = [...document.querySelectorAll('#btnNovel, #btnCards')];
 const empty = () => ({ entries: [], members: [], grants: [], activity: [], timeline: [], attachmentNames: [], notifications: [], unread: 0, trash: [], fileLimit: 25 * 1024 * 1024 });
-const tabs = [
-  ['overview', 'Обзор', '◈', overview], ['projects', 'Проекты', '◫', projects],
-  ['repositories', 'Репозитории', '⌘', repositories], ['live', 'FHub Live', '◈', liveView], ['comms','Общение','◉',commsView], ['tasks', 'Задачи', '▤', tasks],
-  ['journal', 'Журнал разработки', '≡', journal], ['knowledge', 'База знаний', '▣', knowledge],
-  ['team', 'Команда', '◉', team], ['ai', 'AI-центр', '✦', (hub)=>intelligenceView(hub,ai)], ['settings', 'Настройки', '⚙', settings],
+const sections = [
+  ['Работа', [
+    ['overview', 'Обзор', '◈', overview], ['projects', 'Проекты', '◫', projects], ['tasks', 'Задачи', '▤', tasks],
+  ]],
+  ['Материалы', [
+    ['repositories', 'Репозитории', '⌘', repositories], ['knowledge', 'База знаний', '▣', knowledge],
+    ['sheets', 'Таблицы', '▦', sheets], ['journal', 'Журнал разработки', '≡', journal],
+  ]],
+  ['Совместная работа', [
+    ['team', 'Команда', '◉', team], ['comms', 'Общение', '◉', commsView], ['live', 'FHub Live', '◈', liveView],
+  ]],
+  ['Инструменты', [
+    ['ai', 'AI-центр', '✦', (hub) => intelligenceView(hub, ai)], ['ai-manager', 'AI Manager', '◈', aiManager],
+    ['settings', 'Настройки', '⚙', settings],
+  ]],
 ];
+const tabs = sections.flatMap(([, items]) => items);
+
+const tabButtons = new Map(tabs.map(([key, title, icon]) => [key, button([
+  el('span', { class: 'fh-nav-icon', 'aria-hidden': 'true' }, icon), title,
+], () => go(key), false, { class: 'fh-nav-item' })]));
 
 const header = el('header', { class: 'fh-top' });
 const version = el('span', null);
@@ -33,14 +51,28 @@ window.launcher?.getAppVersion?.()?.then((value) => {
   if (launcherVersion) launcherVersion.textContent = `Fraktum Launcher v${value}`;
 }).catch(() => { /* Keep the application name if IPC is unavailable. */ });
 
-const sidebar = el('nav', { class: 'fh-nav', 'aria-label': 'Разделы FHub' });
+const sidebar = el('nav', { class: 'fh-nav', 'aria-label': 'Разделы FHub' }, sections.map(([title, items]) =>
+  el('div', { class: 'fh-nav-group', role: 'group', 'aria-label': title },
+    el('span', { class: 'fh-nav-caption', 'aria-hidden': 'true' }, title), items.map(([key]) => tabButtons.get(key)))));
 const content = el('div', { class: 'fh-content' });
 const message = el('p', { class: 'fh-message', role: 'status', hidden: true });
 const dialog = el('dialog', { class: 'fh-dialog', 'aria-labelledby': 'fhub-dialog-title' });
 const dialogTitle = el('h2', { id: 'fhub-dialog-title' });
 const dialogBody = el('div', { class: 'fh-dialog-body' });
 dialog.append(el('header', null, dialogTitle, button('Закрыть', closeDialog)), dialogBody);
-dialog.addEventListener('close', () => { if (!dialog.open) dialogBody.replaceChildren(); });
+dialog.addEventListener('cancel', (event) => {
+  event.preventDefault();
+  closeDialog();
+});
+dialog.addEventListener('close', () => {
+  const serial = dialogSerial;
+  const clearBody = () => {
+    if (!dialog.open && serial === dialogSerial) dialogBody.replaceChildren();
+  };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) clearBody();
+  else setTimeout(clearBody, 160);
+  if (renderPending) render(false);
+});
 root.append(header, message, el('div', { class: 'fh-shell' }, sidebar, content), dialog);
 
 let data = empty();
@@ -61,6 +93,7 @@ let messageTimer;
 let renderPending = false;
 let dragging = false;
 let dialogScope = null;
+let dialogTrigger;
 let dialogSerial = 0;
 let refreshTimer;
 let launcherAccount;
@@ -77,6 +110,7 @@ function settings(hub) {
   return stack(el('h2', null, 'Настройки'), pane('Аккаунт FHub', row(hub.member.name, badge(roles[hub.member.role])),
     muted('FHub использует аккаунт Fraktum Launcher. Настройки профиля доступны в лаунчере.'),
     button('Копировать UUID аккаунта', () => hub.copy(hub.member.id))),
+  pane('Звонки', callMicrophoneSetting(hub.member.id), muted('По умолчанию вход без микрофона. Настройка сохраняется на этом устройстве.')),
   pane('Синхронизация', row(badge(syncState === 'live' ? 'Realtime подключён' : 'Периодическое обновление', syncState === 'live' ? 'online' : ''),
     button('Обновить данные', () => hub.run(refresh)), button('Открыть команду', () => hub.go('team')))));
 }
@@ -111,15 +145,26 @@ function openDialog(title, body, scope = projectId) {
   dialogTitle.textContent = title;
   dialogBody.replaceChildren(body);
   dialogBody.scrollTop = 0;
-  if (!dialog.open) dialog.showModal();
-  else (dialogBody.querySelector('input:not([type=hidden]), textarea, select, button') || dialog.querySelector('button')).focus();
+  if (!dialog.open) {
+    dialogTrigger = document.activeElement;
+    dialog.showModal();
+  }
+  (dialogBody.querySelector('input:not([type=hidden]):not(:disabled), textarea:not(:disabled), select:not(:disabled)') ||
+    dialog.querySelector('button')).focus({ preventScroll: true });
 }
 
 function closeDialog() {
   dialogSerial += 1;
   dialogScope = null;
-  if (dialog.open) dialog.close();
-  dialogBody.replaceChildren();
+  if (dialog.open) {
+    dialog.close();
+    if (document.activeElement === document.body) {
+      const fallback = tabButtons.get(section);
+      const target = dialogTrigger?.isConnected && dialogTrigger.getClientRects().length ? dialogTrigger : fallback;
+      target?.focus({ preventScroll: true });
+    }
+  }
+  dialogTrigger = null;
 }
 
 function form(title, node, submit, verb = 'Сохранить', scope = projectId) {
@@ -131,7 +176,9 @@ function form(title, node, submit, verb = 'Сохранить', scope = projectI
   node.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (primary.disabled) return;
+    const returnFocus = document.activeElement === primary;
     primary.disabled = true;
+    primary.setAttribute('aria-busy', 'true');
     primary.textContent = 'Выполняется…';
     error.hidden = true;
     try {
@@ -143,7 +190,12 @@ function form(title, node, submit, verb = 'Сохранить', scope = projectI
       error.hidden = false;
     } finally {
       primary.disabled = false;
+      primary.removeAttribute('aria-busy');
       primary.textContent = verb;
+      if (returnFocus && dialog.open && serial === dialogSerial &&
+          (document.activeElement === document.body || document.activeElement === dialog)) {
+        primary.focus({ preventScroll: true });
+      }
     }
   });
 }
@@ -200,9 +252,14 @@ function chooseProject(id) {
 }
 
 function go(key, id = projectId) {
+  const sectionChanged = key !== section;
   section = key;
   content.scrollTop = 0;
   chooseProject(id);
+  if (sectionChanged && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    content.firstElementChild?.animate([{ opacity: .63, transform: 'translateY(4px)' },
+      { opacity: 1, transform: 'translateY(0)' }], { duration: 155, easing: 'ease-out' });
+  }
 }
 
 function canReadScope(scope) {
@@ -285,11 +342,13 @@ function scheduleRefresh() {
 function render(force = true) {
   if (!visible || !member) return;
   const focused = document.activeElement;
-  if (!force && (dragging || ((content.contains(focused) || header.contains(focused)) && focused.matches('input, textarea, select')))) {
+  const focusRegion = content.contains(focused) ? content : header.contains(focused) ? header : null;
+  if (!force && (dialog.open || dragging || (focusRegion && focused.matches('input, textarea, select, [contenteditable=true]')))) {
     renderPending = true;
     return;
   }
   renderPending = false;
+  const projectPickerFocused = focused?.matches('.fh-top-project select');
   const selection = project(projectId);
   const count = data.members.filter((person) => online(person) && (!projectId ||
     ['owner', 'admin'].includes(person.role) || hasGrant(person.id, projectId))).length;
@@ -306,17 +365,30 @@ function render(force = true) {
       badge(loaded ? `${count} онлайн` : 'Онлайн-статус…', count ? 'online' : ''),
       el('span', { class: `fh-signal ${syncState}`, title: syncState === 'live' ? 'Realtime подключён' : 'Периодическое обновление' }),
       userChip));
-  sidebar.replaceChildren(...tabs.map(([key, title, icon]) => button([
-    el('span', { class: 'fh-nav-icon', 'aria-hidden': 'true' }, icon), title,
-  ], () => go(key), false, { disabled: !loaded, class: `fh-nav-item${section === key ? ' selected' : ''}`, 'aria-current': section === key ? 'page' : null })));
+  if (projectPickerFocused) projectPicker.focus({ preventScroll: true });
+  for (const [key, control] of tabButtons) {
+    control.disabled = !loaded;
+    control.classList.toggle('selected', key === section);
+    if (key === section) control.setAttribute('aria-current', 'page');
+    else control.removeAttribute('aria-current');
+  }
   const active = tabs.find(([key]) => key === section);
   content.setAttribute('aria-busy', String(loading));
   const retry = () => button('Повторить', () => void refresh(), !loaded);
-  content.replaceChildren(loading ? pane('Загружаем FHub', el('p', { class: 'fh-muted', role: 'status' },
+  content.replaceChildren(loading ? pane('Загружаем FHub', el('p', { class: 'fh-muted fh-loading-label', role: 'status', 'aria-busy': 'true' },
     'Получаем проекты и проверяем доступ…')) :
     loaded ? stack(loadFailure && el('div', { class: 'fh-row fh-refresh-status', role: 'status' },
       muted(`Показаны данные последней синхронизации. ${loadFailure}`), retry()), active[3](hub)) :
       pane('Рабочая область недоступна', muted(loadFailure || 'Не удалось загрузить проекты.'), row(retry())));
+  if (focusRegion && !projectPickerFocused && document.activeElement === document.body) {
+    // Restore only an unambiguous control after a background refresh. If a
+    // record disappeared or labels repeat, the current section is a safe entry point.
+    const options = focused.id
+      ? [document.getElementById(focused.id)].filter(Boolean)
+      : [...focusRegion.querySelectorAll('button, a')].filter(control => control.tagName === focused.tagName &&
+        control.textContent === focused.textContent && control.getAttribute('href') === focused.getAttribute('href'));
+    (options.length === 1 && !options[0].disabled ? options[0] : tabButtons.get(section))?.focus({ preventScroll: true });
+  }
 }
 
 async function upload(files, project, folder, note, onUploaded, onProgress) {
@@ -346,7 +418,7 @@ const hub = {
   assignees: (projectId) => data.members.filter((person) => person.active && (['owner', 'admin'].includes(person.role) ||
     person.role === 'developer' && hasGrant(person.id, projectId))),
   attachmentName: (id) => data.attachmentNames.find((version) => version.id === id)?.fhub_entries?.title || 'Вложение',
-  render, go, chooseProject, refresh, run, errorText, upload,
+  render, go, chooseProject, refresh, run, errorText, upload, toast,
   async download(version, onProgress) {
     const transfer = crypto.randomUUID();
     try {
@@ -382,7 +454,9 @@ const hub = {
     return result;
   },
   async save(entry) {
+    const accountVersion = authVersion;
     const saved = await hub.command('save', entry);
+    if (accountVersion !== authVersion) return saved;
     mutations += 1;
     data.entries = data.entries.filter((item) => item.id !== saved.id);
     if (!saved.removed) data.entries.push(saved);
@@ -409,9 +483,11 @@ function show() {
   visible = true;
   gameButton = gameButtons.find((button) => button.classList.contains('active')) || gameButtons[0];
   gameButton.classList.remove('active');
+  gameButton.removeAttribute('aria-current');
   game.hidden = true;
   root.hidden = false;
   navButton.classList.add('active');
+  navButton.setAttribute('aria-current', 'page');
   loading = !loaded;
   render();
   void refresh();
@@ -425,7 +501,9 @@ function hide() {
   launcherTopbar.append(userChip);
   game.hidden = false;
   navButton.classList.remove('active');
+  navButton.removeAttribute('aria-current');
   gameButton.classList.add('active');
+  gameButton.setAttribute('aria-current', 'page');
 }
 
 function reset() {
@@ -433,6 +511,7 @@ function reset() {
   resetLive(hub);
   disposeComms(hub);
   resetIntelligence(hub);
+  resetAIManager(hub);
   authVersion += 1;
   member = null;
   data = empty();
@@ -444,7 +523,6 @@ function reset() {
   syncing = false;
   refreshPending = false;
   header.replaceChildren();
-  sidebar.replaceChildren();
   content.replaceChildren();
   message.hidden = true;
   message.textContent = '';
