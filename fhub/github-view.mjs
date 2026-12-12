@@ -1,8 +1,11 @@
 import { date } from './domain.mjs';
+import { liveFromRepository } from './live-view.mjs';
 import { area, badge, button, el, field, label, link, markdown, muted, pane, row, select, simpleList, stack } from './ui.mjs';
 
 const screens = new WeakMap();
 const requested = new WeakMap();
+export const replaceGitHubContent = (node, ...children) => node.replaceChildren(...children.filter(child => child != null && child !== false));
+const replace = replaceGitHubContent;
 const remote = (hub, op, args = {}) => hub.command('github', { ...args, op });
 const caption = { repository: 'Репозиторий', branch: 'Ветка', file: 'Файл', commit: 'Коммит', pull: 'Pull Request' };
 const eventLabels = { commit: 'Коммит', branch: 'Создана ветка', pull_open: 'Открыт Pull Request', pull_merged: 'Pull Request объединён',
@@ -49,52 +52,87 @@ function openDevice(hub, onReady) {
         await onReady();
       } else if (result.pending) timer = setTimeout(poll, 1500);
     } catch (error) {
-      body.replaceChildren(muted(hub.errorText(error)), button('Закрыть', hub.closeDialog));
+      replace(body, muted(hub.errorText(error)), button('Закрыть', hub.closeDialog));
       stop();
     }
   }
   void remote(hub, 'deviceStart').then(({ userCode, persistent }) => {
     if (!body.isConnected) { stop(); return; }
-    body.replaceChildren(muted('Введите код в открывшемся окне GitHub и подтвердите доступ приложения.'),
+    replace(body, muted('Введите код в открывшемся окне GitHub и подтвердите доступ приложения.'),
       row(el('strong', { class: 'fh-git-device' }, userCode), button('Копировать код', () => hub.copy(userCode))),
       link('Открыть страницу GitHub', 'https://github.com/login/device', true),
       !persistent && muted('В этом профиле система не предоставила защищённое хранилище. Подключение действует до закрытия лаунчера.'),
       button('Отмена', () => { stop(); hub.closeDialog(); }));
     timer = setTimeout(poll, 1500);
-  }, (error) => { if (body.isConnected) body.replaceChildren(muted(hub.errorText(error))); });
+  }, (error) => { if (body.isConnected) replace(body, muted(hub.errorText(error))); });
 }
 
 function connectRepository(hub, project, onBound) {
   const box = stack(muted('Загружаем установки GitHub App…'));
-  hub.dialog('Привязать репозиторий', box, project);
+  hub.dialog('Подключить командный репозиторий', box, project);
   async function installations(page = 1) {
     try {
       const items = await remote(hub, 'installations', { page });
       if (!box.isConnected) return;
-      box.replaceChildren(simpleList(items, (item) => button(item.name, () => void discover(item)),
+      replace(box, simpleList(items, (item) => button(item.name, () => void discover(item)),
         'Установите GitHub App на нужные репозитории и обновите список.'),
       row(page > 1 && button('Предыдущая', () => void installations(page - 1)),
         items.length === 30 && button('Следующая', () => void installations(page + 1)),
         button('Обновить', () => void installations(page))));
-    } catch (error) { box.replaceChildren(muted(hub.errorText(error))); }
+    } catch (error) { replace(box, muted(hub.errorText(error))); }
   }
   async function discover(item, page = 1) {
-    box.replaceChildren(muted('Загружаем доступные репозитории…'));
+    replace(box, muted('Загружаем доступные репозитории…'));
     try {
       const repos = await remote(hub, 'discover', { installation: item.id, page });
       if (!box.isConnected) return;
-      box.replaceChildren(row(button('К установкам', () => void installations()),
+      replace(box, row(button('К установкам', () => void installations()),
         page > 1 && button('Предыдущая', () => void discover(item, page - 1)),
         repos.length === 30 && button('Следующая', () => void discover(item, page + 1))),
       simpleList(repos, (repo) => row(repo.name, repo.private && badge('Приватный'),
         button('Привязать', () => hub.run(async () => {
-          const linked = await remote(hub, 'bind', { project, githubId: repo.githubId });
+          const linked = await remote(hub, 'bind', { project, githubId: repo.githubId, installation: item.id });
           hub.closeDialog();
           await onBound(linked);
         }))), 'Этой установке пока недоступны репозитории'));
-    } catch (error) { box.replaceChildren(muted(hub.errorText(error))); }
+    } catch (error) { replace(box, muted(hub.errorText(error))); }
   }
   void installations();
+}
+
+export function manageGitHubProject(hub, project, onChange = () => {}) {
+  const panel = stack();
+  let generation = 0;
+  function open() {
+    hub.dialog('GitHub · настройки проекта', panel, project);
+    void load();
+  }
+  async function load() {
+    const ticket = ++generation;
+    replace(panel, muted('Загружаем командные подключения…'));
+    try {
+      const repos = await remote(hub, 'teamSettings', { project });
+      if (ticket !== generation || !panel.isConnected) return;
+      replace(panel, simpleList(repos, repo => row(repo.name, repo.primaryBranch && badge(repo.primaryBranch),
+        button('Отключить', () => hub.confirm('Отключить командный репозиторий', repo.name, async () => {
+          await remote(hub, 'teamUnbind', { project, repository: repo.id });
+          await onChange();
+          setTimeout(open, 0);
+        }))), 'Командных репозиториев пока нет'),
+      button('Подключить репозиторий', () => hub.run(async () => {
+        const account = await remote(hub, 'account');
+        const choose = () => connectRepository(hub, project, async () => {
+          await onChange();
+          open();
+        });
+        if (account.login) choose();
+        else openDevice(hub, choose);
+      }), true));
+    } catch (error) {
+      if (ticket === generation && panel.isConnected) replace(panel, muted(hub.errorText(error)));
+    }
+  }
+  open();
 }
 
 function taskPicker(hub, project, repo, target) {
@@ -110,20 +148,22 @@ function taskPicker(hub, project, repo, target) {
   }), 'Связать', project);
 }
 
-const tokenPattern = /(\/\/.*|#.*|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:const|let|var|function|return|class|async|await|import|export|if|else|for|while|def|from|true|false|null|None|self|public|private|select|where|create)\b|\b\d+(?:\.\d+)?\b)/gi;
+const tokenPattern = /(\/\/.*|#(?=\s|!).*|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:const|let|var|function|return|class|async|await|import|export|if|else|for|while|def|from|true|false|null|None|self|public|private|select|where|create)\b|\b\d+(?:\.\d+)?\b)/gi;
 
 function codeView(source, path) {
   const goodSyntax = /\.(?:[cm]?[jt]sx?|py|json|ya?ml|css|scss|html?|sh|ps1|c|h|cpp|sql|java|go|rs|rb|php)$/i.test(path);
   const truncated = source.length > 200000;
   const lines = source.slice(0, 200000).split('\n');
-  const box = el('div', { class: 'fh-git-code', tabIndex: 0, 'aria-label': 'Исходный код' });
+  const box = el('div', { class: 'fh-git-code', tabIndex: 0, 'aria-label': 'Исходный код ' + path });
+  const wrap = field('', { type: 'checkbox', onchange: (event) => box.classList.toggle('wrap', event.target.checked) });
   for (const [index, line] of lines.slice(0, 4000).entries()) {
     const highlighted = goodSyntax ? line.split(tokenPattern).map((text,index) => index % 2 ?
       el('span', { class: /^\s*(?:\/\/|#|\/\*)/.test(text) ? 'token-comment' : /^["'`]/.test(text) ? 'token-string' : 'token-keyword' }, text) : text) : line;
     box.append(el('div', { class: 'fh-git-line' }, el('span', { class: 'line-number', 'aria-hidden': 'true' }, index + 1),
       el('code', null, highlighted)));
   }
-  return stack(box, (truncated || lines.length > 4000) && muted('Показан начальный фрагмент. Доступно скачивание файла.'));
+  const count = lines.length > 4000 || truncated ? `Первые ${Math.min(lines.length, 4000)} строк · доступно скачивание` : `Строк: ${lines.length}`;
+  return stack(row(muted(count), el('label', { class: 'fh-check fh-git-wrap' }, wrap, 'Перенос строк')), box);
 }
 
 function diffView(files, onVersions) {
@@ -164,12 +204,20 @@ export function githubWorkspace(hub) {
   let fileEpoch = 0;
   let connected;
   let repos = [];
+  let bindingIssues = [];
+  let listFailure = '';
+  let listLoading = false;
+  let lastListCheck = 0;
   let active;
   let selectedBranch;
   let head;
   let branches = [];
   let branchPage = 1;
   let chosenPath;
+  let directory = '';
+  let query = '';
+  let searchResults;
+  let searchSerial = 0;
   let pinnedRevision;
   let localPath = '';
   let lastCheck = 0;
@@ -188,6 +236,7 @@ export function githubWorkspace(hub) {
   const notice = (error) => hub.errorText(error);
   const currentRef = () => head?.sha || selectedBranch;
   const gate = (request) => authorized() && request === epoch;
+  const listButton = button('Обновить список', () => void syncBindings(true));
 
   async function action(run) {
     try { await run(); }
@@ -195,15 +244,18 @@ export function githubWorkspace(hub) {
   }
 
   function renderToolbar() {
-    const sliders = [label('Дерево', field('220', { type: 'range', min: 165, max: 360, oninput: (event) =>
+    const panelWidth = (property) => parseInt(panels.style.getPropertyValue(property), 10) || 220;
+    const sliders = [label('Дерево', field(panelWidth('--gh-left'), { type: 'range', min: 165, max: 360, oninput: (event) =>
       panels.style.setProperty('--gh-left', `${event.target.value}px`) })),
-    label('Сведения', field('220', { type: 'range', min: 170, max: 380, oninput: (event) =>
+    label('Сведения', field(panelWidth('--gh-right'), { type: 'range', min: 170, max: 380, oninput: (event) =>
       panels.style.setProperty('--gh-right', `${event.target.value}px`) }))];
-    toolbar.replaceChildren(
-      el('strong', null, active?.name || 'GitHub'),
-      selectedBranch && badge(selectedBranch), active?.private && badge('Приватный'),
+    replace(toolbar,
+      el('div', { class: 'fh-git-identity' }, el('strong', null, active?.name || 'GitHub'),
+        selectedBranch && el('span', { class: 'fh-git-branch' }, 'Ветка: ', selectedBranch)), active?.private && badge('Приватный'),
       head && badge(`Синхронизация · ${time(head.syncedAt)}`, cached ? '' : 'online'),
+      projectSheet() && listButton,
       active && button(pending ? 'Обновляем…' : 'Обновить', () => action(() => refresh(true)), false, { disabled: pending }),
+      active?.team && badge('Командный'),
       active && gitLink(active, selectedBranch ? '/tree/' + gitPath(selectedBranch) : ''),
       active && button('Открыть в VS Code', () => action(() => local('localOpen'))),
       active && el('details', { class: 'fh-git-controls' }, el('summary', null, 'Локальная копия и панели'),
@@ -223,6 +275,10 @@ export function githubWorkspace(hub) {
     fileEpoch += 1;
     head = null;
     chosenPath = null;
+    directory = '';
+    query = '';
+    searchResults = undefined;
+    searchSerial += 1;
     pinnedRevision = null;
     localPath = '';
     message = '';
@@ -230,43 +286,81 @@ export function githubWorkspace(hub) {
     folders.clear();
     expanded.clear();
     expanded.add('');
-    middle.replaceChildren();
-    right.replaceChildren();
+    replace(middle);
+    replace(right);
   }
 
   async function accountStatus() {
-    const ticket = ++epoch;
+    if (!projectSheet()) { await syncBindings(); return; }
+    void remote(hub, 'account').then(value => {
+      if (authorized() && projectSheet()) { connected = value; renderLeft(); }
+    }).catch(() => {});
+    await syncBindings(true);
+  }
+
+  async function syncBindings(fresh = false) {
+    if (!authorized() || listLoading) return;
+    if (!projectSheet()) {
+      renderToolbar();
+      renderLeft();
+      replace(middle, pane('Выберите проект', muted('Смените проект в верхней панели FHub.')));
+      return;
+    }
+    listLoading = true;
+    listButton.disabled = true;
+    listButton.textContent = 'Проверяем список…';
+    lastListCheck = Date.now();
+    if (!left.childElementCount) replace(left, muted('Проверяем репозитории проекта…'));
+    if (!toolbar.childElementCount) renderToolbar();
+    try {
+      const result = await command('linked', { diagnostics: true, fresh });
+      if (!authorized()) return;
+      const next = Array.isArray(result) ? result : result.repositories;
+      const issues = Array.isArray(result) ? [] : result.issues;
+      const changed = listFailure || JSON.stringify([repos, bindingIssues]) !== JSON.stringify([next, issues]);
+      repos = next;
+      bindingIssues = issues;
+      listFailure = '';
+      if (follow()) return;
+      const current = active && repos.find((item) => item.id === active.id);
+      if (!current) {
+        if (repos.length) { await chooseRepository(repos[0]); return; }
+        if (active || changed || fresh || !middle.childElementCount) {
+          resetRepository();
+          renderLeft();
+          replace(middle, pane('Репозитории проекта', muted(bindingIssues.length ?
+            'Связь с GitHub App требует проверки. Подробности указаны слева.' : 'Здесь появятся подключённые репозитории проекта.')));
+        }
+      } else if (active.team !== current.team || active.name !== current.name) {
+        await chooseRepository(current);
+      } else {
+        active = current;
+        if (changed) renderLeft();
+      }
+    } catch (error) {
+      if (!authorized()) return;
+      if ([401, 403, 404].includes(error.status)) {
+        repos = [];
+        bindingIssues = [];
+        resetRepository();
+      }
+      listFailure = notice(error);
+      renderLeft();
+      if (!active) replace(middle, pane('Не удалось проверить репозитории проекта', muted(listFailure)));
+    } finally {
+      listLoading = false;
+      listButton.disabled = false;
+      listButton.textContent = 'Обновить список';
+      if (authorized() && (fresh || !active || listFailure)) renderToolbar();
+    }
+  }
+
+  function resetRepository() {
+    epoch += 1;
     clearContent();
     active = null;
     selectedBranch = null;
-    repos = [];
-    left.replaceChildren(muted('Проверяем подключение GitHub…'));
-    renderToolbar();
-    try {
-      connected = await remote(hub, 'account');
-      if (!gate(ticket)) return;
-      if (!connected.login) {
-        left.replaceChildren(button('Подключить GitHub', () => openDevice(hub, accountStatus), true));
-        middle.replaceChildren(pane('Подключение GitHub', muted('Подключите свой аккаунт, чтобы открыть репозитории проекта.')));
-        return;
-      }
-      if (!projectSheet()) {
-        left.replaceChildren(muted(`GitHub · ${connected.login}`), button('Отключить аккаунт', disconnect));
-        middle.replaceChildren(pane('Выберите проект', muted('Смените проект в верхней панели FHub.')));
-        return;
-      }
-      repos = await command('linked');
-      if (!gate(ticket)) return;
-      if (!follow() && repos.length) await chooseRepository(repos[0]);
-      else if (!repos.length) {
-        renderLeft();
-        middle.replaceChildren(pane('Репозитории проекта', muted('Подключённые GitHub-репозитории, доступные вашему аккаунту, появятся здесь.')));
-      }
-    } catch (error) {
-      if (!gate(ticket)) return;
-      left.replaceChildren(button('Повторить подключение', () => void accountStatus()), button('Подключить GitHub', () => openDevice(hub, accountStatus)));
-      middle.replaceChildren(pane('Подключение GitHub', muted(notice(error))));
-    }
+    pending = false;
   }
 
   function disconnect() {
@@ -290,56 +384,99 @@ export function githubWorkspace(hub) {
         if (picked) void chooseRepository(picked);
       },
     });
-    const search = field('', { type: 'search', placeholder: 'Имя файла', maxLength: 100, 'aria-label': 'Поиск по дереву GitHub' });
+    const search = field(query, { type: 'search', placeholder: 'Найти файл', maxLength: 100, 'aria-label': 'Поиск по дереву GitHub' });
+    search.addEventListener('input', () => {
+      query = search.value;
+      if (!query) clearSearch();
+    });
     search.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && search.value.trim().length >= 2) void action(() => searchTree(search.value.trim()));
-      if (event.key === 'Escape') { search.value = ''; renderTree(); }
+      if (event.key === 'Escape') { search.value = ''; clearSearch(); }
     });
-    left.replaceChildren(
-      row(muted(`GitHub · ${connected?.login || '—'}`), button('Отключить аккаунт', disconnect)),
-      repos.length > 0 && label('Репозиторий', selectRepo),
-      canWrite() && button('Привязать репозиторий', () => connectRepository(hub, project, async (repo) => {
-        if (!repos.some((item) => item.id === repo.id)) repos.push(repo);
-        await chooseRepository(repo);
-      })),
+    replace(left,
+      (listFailure || bindingIssues.length) && el('div', { class: 'fh-stack', role: 'status' },
+        listFailure && muted(`Список репозиториев не обновлён. ${listFailure}`),
+        bindingIssues.map((issue) => stack(el('strong', null, issue.name || 'Командный репозиторий'),
+          muted(issue.message + (issue.retryAfter ? ` Повторите через ${Math.ceil(issue.retryAfter)} с.` : ''))))),
+      active && label('Репозиторий', selectRepo),
       active && label('Ветка', branchSelect((name) => void chooseBranch(name))),
       active && row(branchPage > 1 && button('‹ Ветки', () => void action(() => pageBranches(branchPage - 1))),
         branches.length === 30 && button('Ветки ›', () => void action(() => pageBranches(branchPage + 1)))),
-      active && canWrite() && row(button('Назначить основной', () => action(async () => {
-        await command('setPrimary', { branch: selectedBranch });
-        active.primaryBranch = selectedBranch;
-        renderLeft();
-      })), button('Отвязать', () => hub.confirm('Отвязать репозиторий', `Убрать ${active.name} из проекта FHub?`, async () => {
-        await command('unbind');
-        setTimeout(() => { if (authorized()) void accountStatus(); }, 0);
-      }))),
-      active && row(search, button('Найти', () => action(() => searchTree(search.value.trim()))),
-        button('Дерево', renderTree)),
+      el('details', { class: 'fh-git-tools' }, el('summary', null, 'Подключение и права'),
+        stack(connected?.login
+          ? row(muted(`Личный GitHub · ${connected.login}`), button('Отключить аккаунт', disconnect))
+          : button('Подключить личный GitHub', () => openDevice(hub, accountStatus)),
+        projectSheet() && hub.manager() && canWrite() && button('Настройки GitHub проекта',
+          () => manageGitHubProject(hub, project, accountStatus)),
+        active && canWrite() && (!active.team || hub.manager()) && row(button('Назначить основной', () => action(async () => {
+          await command('setPrimary', { branch: selectedBranch });
+          active.primaryBranch = selectedBranch;
+          renderLeft();
+        })), hub.manager() && button('Отвязать', () => hub.confirm('Отвязать репозиторий', `Убрать ${active.name} из проекта FHub?`, async () => {
+          await command(active.team ? 'teamUnbind' : 'unbind');
+          setTimeout(() => { if (authorized()) void accountStatus(); }, 0);
+        }))))),
+      !active && repos.length > 0 && label('Репозиторий', selectRepo),
+      active && el('div', { class: 'fh-git-search' }, search, button('Найти', () => action(() => searchTree(search.value.trim()))),
+        button('К дереву', () => { search.value = ''; clearSearch(); })),
+      active && el('h3', { class: 'fh-git-tree-label' }, 'Дерево файлов'),
       tree,
     );
     renderTree();
   }
 
   const tree = el('div', { class: 'fh-git-tree' });
+  const byName = (items) => [...items].sort((a, b) => Number(b.type === 'dir') - Number(a.type === 'dir') || a.name.localeCompare(b.name));
+
   function fileButton(item, searching = false) {
     const folder = item.type === 'dir';
-    return button(`${folder ? (expanded.has(item.path) ? '▾' : '▸') : '·'} ${searching ? item.path : item.name}`,
-      () => action(async () => {
-        if (!folder) { await showFile(item.path); return; }
-        if (expanded.has(item.path)) expanded.delete(item.path);
-        else { expanded.add(item.path); if (!folders.has(item.path)) await readTree(item.path); }
-        renderTree();
-      }), false, { class: 'fh-entry-link', title: item.path, ...(folder ? { 'aria-expanded': String(expanded.has(item.path)) } : {}) });
+    const current = item.path === (chosenPath || directory) && selectedScreen === 'file';
+    return button([el('span', { class: 'fh-git-file-icon', 'aria-hidden': 'true' }, folder ? '▱' : '·'),
+      el('span', null, searching ? item.path : item.name)],
+    () => void (folder ? showDirectory(item.path) : showFile(item.path)), false,
+    { class: 'fh-git-file-button', title: item.path, 'aria-current': current ? 'true' : null,
+      'data-tree-path': item.path, 'data-tree-control': 'file' });
   }
+
   function renderTree() {
+    const focused = document.activeElement;
+    const restore = tree.contains(focused) ? [focused.dataset.treePath, focused.dataset.treeControl] : null;
     function items(path) {
       const folder = folders.get(path);
       if (!folder) return muted('Загружаем папку…');
-      return stack(simpleList(folder.items, (item) => stack(fileButton(item),
-        item.type === 'dir' && expanded.has(item.path) && el('div', { class: 'fh-git-children' }, items(item.path))), 'Папка пуста'),
-      folder.limited && muted('GitHub ограничил список этой папки.'));
+      return stack(simpleList(byName(folder.items), (item) => {
+        const open = expanded.has(item.path);
+        const dir = item.type === 'dir';
+        const disclosure = dir && button(open ? '▾' : '▸', () => void toggleFolder(item.path), false, {
+          class: 'fh-git-disclosure', 'aria-expanded': String(open), 'aria-label': `${open ? 'Свернуть' : 'Развернуть'} ${item.name}`,
+          'data-tree-path': item.path, 'data-tree-control': 'disclosure',
+        });
+        return stack(el('div', { class: 'fh-git-tree-row' }, disclosure || el('span'), fileButton(item)),
+          dir && open && el('div', { class: 'fh-git-children' }, items(item.path)));
+      }, 'Папка пуста'), folder.limited && muted('GitHub ограничил список этой папки.'));
     }
-    tree.replaceChildren(active ? items('') : '');
+    const result = searchResults;
+    replace(tree, active && (result ? stack(result.status ? el('p', { role: 'status' }, result.status) :
+      simpleList(result.items, (item) => fileButton(item, true), 'Файлы не найдены'),
+      result.limited && muted('GitHub ограничил список результатов.')) : items('')));
+    if (restore) [...tree.querySelectorAll('button')].find((item) =>
+      item.dataset.treePath === restore[0] && item.dataset.treeControl === restore[1])?.focus({ preventScroll: true });
+  }
+
+  async function toggleFolder(path) {
+    if (expanded.has(path)) { expanded.delete(path); renderTree(); return; }
+    const ticket = epoch;
+    expanded.add(path);
+    renderTree();
+    try { if (!folders.has(path)) await readTree(path); }
+    catch (error) {
+      if (gate(ticket)) {
+        expanded.delete(path);
+        message = notice(error);
+        renderToolbar();
+      }
+    }
+    if (gate(ticket)) renderTree();
   }
 
   async function readTree(path = '') {
@@ -348,16 +485,78 @@ export function githubWorkspace(hub) {
     if (gate(ticket)) folders.set(path, result);
   }
 
+  function clearSearch() {
+    query = '';
+    searchSerial += 1;
+    searchResults = undefined;
+    renderTree();
+  }
+
   async function searchTree(term) {
-    if (term.length < 2) { tree.replaceChildren(muted('Введите не менее двух символов')); return; }
-    const ticket = epoch;
-    tree.replaceChildren(muted('Ищем файлы по имени…'));
+    const ticket = epoch, serial = ++searchSerial;
+    searchResults = { status: term.length < 2 ? 'Введите не менее двух символов' : 'Ищем файлы по имени…' };
+    renderTree();
+    if (term.length < 2) return;
     try {
       const result = await command('search', { query: term, ref: currentRef() });
-      if (!gate(ticket)) return;
-      tree.replaceChildren(simpleList(result.items, (item) => fileButton(item, true), 'Файлы не найдены'),
-        result.limited ? muted('GitHub вернул неполное дерево или список результатов ограничен.') : '');
-    } catch (error) { if (gate(ticket)) tree.replaceChildren(muted(notice(error))); }
+      if (gate(ticket) && serial === searchSerial) { searchResults = result; renderTree(); }
+    } catch (error) {
+      if (gate(ticket) && serial === searchSerial) { searchResults = { status: notice(error) }; renderTree(); }
+    }
+  }
+
+  function breadcrumbs(path, file = false) {
+    const parts = path ? path.split('/') : [];
+    const nodes = [parts.length ? button('Файлы', () => void showDirectory(''), false, { class: 'fh-entry-link' }) :
+      el('span', { 'aria-current': 'location' }, 'Файлы')];
+    parts.forEach((name, i) => {
+      nodes.push(el('span', { class: 'fh-git-slash', 'aria-hidden': 'true' }, '/'));
+      nodes.push(i === parts.length - 1 ? el('span', { 'aria-current': 'location' }, name) :
+        file && pinnedRevision ? el('span', null, name) :
+          button(name, () => void showDirectory(parts.slice(0, i + 1).join('/')), false, { class: 'fh-entry-link' }));
+    });
+    return el('nav', { class: 'fh-git-breadcrumb', 'aria-label': 'Путь к файлу' }, nodes);
+  }
+
+  function directoryPage() {
+    const folder = folders.get(directory);
+    if (!folder) return;
+    const parent = directory.includes('/') ? directory.slice(0, directory.lastIndexOf('/')) : '';
+    replace(middle, tabs(), breadcrumbs(directory), el('section', { class: 'fh-git-directory' },
+      head && el('div', { class: 'fh-git-last' }, commitRow(head)),
+      el('div', { class: 'fh-git-directory-head' }, el('span', null, 'Имя'), el('span', null, 'Размер')),
+      directory && el('div', { class: 'fh-git-directory-row' },
+        button('↑ На уровень выше', () => void showDirectory(parent), false, { class: 'fh-entry-link' })),
+      ...byName(folder.items).map((item) => el('div', { class: 'fh-git-directory-row' }, fileButton(item),
+        el('span', { class: 'fh-muted' }, item.type === 'dir' ? 'Папка' : size(item.size)))),
+      !folder.items.length && el('p', { class: 'fh-git-empty fh-muted' }, 'Папка пуста'),
+      folder.limited && el('p', { class: 'fh-git-empty fh-muted' }, 'GitHub ограничил список этой папки.')));
+    replace(right, pane('Ветка', badge(selectedBranch), head && commitRow(head)));
+  }
+
+  async function showDirectory(path, { focus = true } = {}) {
+    selectedScreen = 'file';
+    chosenPath = null;
+    pinnedRevision = null;
+    directory = path;
+    const ticket = epoch, request = ++fileEpoch;
+    const matches = () => gate(ticket) && request === fileEpoch;
+    const treeFocus = tree.contains(document.activeElement);
+    const middleFocus = middle.contains(document.activeElement);
+    if (!folders.has(path)) replace(middle, tabs(), breadcrumbs(path), el('p', { class: 'fh-muted', role: 'status' }, 'Загружаем папку…'));
+    expanded.add(path);
+    try {
+      if (!folders.has(path)) await readTree(path);
+      if (!matches()) return;
+      renderTree();
+      directoryPage();
+      if (focus && !treeFocus && (middleFocus || document.activeElement === document.body)) {
+        middle.querySelector('.fh-git-directory button, .fh-git-tabs button')?.focus({ preventScroll: true });
+      }
+    } catch (error) {
+      if (matches()) replace(middle, tabs(), breadcrumbs(path), pane('Не удалось открыть папку',
+        muted(notice(error)), button('Повторить', () => void showDirectory(path))));
+    }
   }
 
   async function pageBranches(page) {
@@ -370,11 +569,16 @@ export function githubWorkspace(hub) {
   }
 
   function tabs() {
-    return row(button('Файл', () => chosenPath ? void showFile(chosenPath, pinnedRevision) : middle.replaceChildren(tabs(), muted('Откройте файл в дереве.'))),
-      button('Коммиты', () => void showHistory()), button('Сравнить ветки', compareDialog),
-      button('Pull Requests', () => void showPulls()),
-      canWrite() && active.canPush && !active.archived && button('Создать ветку', () => branchDialog()),
-      canWrite() && active.canPush && !active.archived && button('Создать Pull Request', pullDialog));
+    const current = { file: 'file', history: 'history', commit: 'history', pulls: 'pulls', pull: 'pulls', compare: 'compare' }[selectedScreen];
+    const tab = (key, title, action) => button(title, action, false, {
+      class: 'fh-git-tab', 'aria-current': key === current ? 'page' : null,
+    });
+    return el('nav', { class: 'fh-git-tabs', 'aria-label': 'Режим репозитория' },
+      tab('file', 'Файлы', () => chosenPath ? void showFile(chosenPath, pinnedRevision) : void showDirectory(directory)),
+      tab('history', 'Коммиты', () => void showHistory()), tab('pulls', 'Pull Requests', () => void showPulls()),
+      tab('compare', 'Сравнить ветки', compareDialog),
+      canWrite() && active.canPush && !active.archived && el('details', { class: 'fh-git-tools' },
+        el('summary', null, 'Создать'), stack(button('Ветку', () => branchDialog()), button('Pull Request', pullDialog))));
   }
 
   async function chooseRepository(repo, target) {
@@ -389,7 +593,7 @@ export function githubWorkspace(hub) {
     const ticket = epoch;
     renderToolbar();
     renderLeft();
-    middle.replaceChildren(muted('Загружаем репозиторий…'));
+    replace(middle, muted('Загружаем репозиторий…'));
     try {
       await Promise.all([pageBranches(1), refresh(true, false)]);
       if (!gate(ticket)) return;
@@ -401,7 +605,7 @@ export function githubWorkspace(hub) {
         if (gate(ticket)) { localPath = location; renderToolbar(); }
       }
     } catch (error) {
-      if (gate(ticket)) middle.replaceChildren(pane('Репозиторий не загрузился', muted(notice(error))));
+      if (gate(ticket)) replace(middle, pane('Репозиторий не загрузился', muted(notice(error))));
     }
   }
 
@@ -413,7 +617,7 @@ export function githubWorkspace(hub) {
     selectedScreen = 'file';
     pending = false;
     renderLeft();
-    middle.replaceChildren(muted('Загружаем ветку…'));
+    replace(middle, muted('Загружаем ветку…'));
     await refresh(true, false);
   }
 
@@ -436,13 +640,19 @@ export function githubWorkspace(hub) {
         expanded.clear();
         expanded.add('');
         await readTree();
+        if (directory) {
+          try { await readTree(directory); }
+          catch (error) {
+            if (error.status !== 404) throw error;
+            if (gate(ticket)) directory = '';
+          }
+        }
       }
       if (!gate(ticket)) return;
       renderTree();
       if (selectedScreen === 'file') {
         if (changed && chosenPath) await showFile(chosenPath, pinnedRevision);
-        else if (!chosenPath) middle.replaceChildren(tabs(), pane('Исходный код', muted('Выберите файл слева. Папки загружаются при открытии.')));
-        right.replaceChildren(...(!chosenPath ? [pane('Последний коммит', commitRow(head))] : Array.from(right.childNodes)));
+        else if (!chosenPath) directoryPage();
       }
       if (journal) {
         try { await command('sync', { ref: selectedBranch, fresh }); }
@@ -452,17 +662,16 @@ export function githubWorkspace(hub) {
       if (!gate(ticket)) return;
       const failure = notice(error);
       if ([401, 403, 404].includes(error.status)) {
-        clearContent();
-        message = failure;
-        active = null;
-        repos = [];
-        selectedBranch = null;
-        middle.replaceChildren(pane('Доступ к GitHub изменился', muted(message), button('Проверить подключение', () => void accountStatus())));
+        const unavailable = active.id;
+        resetRepository();
+        repos = repos.filter((item) => item.id !== unavailable);
+        replace(middle, pane('Доступ к GitHub изменился', muted(failure), button('Проверить подключение', () => void syncBindings(true))));
         renderLeft();
+        renderToolbar();
       } else {
         message = failure;
         if (head) cached = true;
-        else middle.replaceChildren(pane('Репозиторий не загрузился', muted(message)));
+        else replace(middle, pane('Репозиторий не загрузился', muted(message)));
       }
     } finally { if (gate(ticket)) { pending = false; renderToolbar(); } }
   }
@@ -476,15 +685,18 @@ export function githubWorkspace(hub) {
     const at = revision || currentRef();
     selectedScreen = 'file';
     chosenPath = path;
+    directory = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
     pinnedRevision = revision;
+    renderTree();
     const ticket = epoch;
     const request = ++fileEpoch;
     const matches = () => gate(ticket) && request === fileEpoch && selectedScreen === 'file';
     const loadHistory = command('history', { path, ref: at }).catch(() => []);
-    middle.replaceChildren(tabs(), muted(`Загружаем ${path}…`));
-    right.replaceChildren(pane('Файл', path, muted('Загружаем историю…')));
+    replace(middle, tabs(), breadcrumbs(path, true), el('p', { class: 'fh-muted', role: 'status' }, `Загружаем ${path}…`));
+    replace(right, pane('Файл', path, muted('Загружаем историю…')));
     const linkTarget = { kind: 'file', target: path, revision: at };
     const download = button('Скачать', () => action(() => command('file', { path, ref: at, download: true })));
+    const lastChange = el('div', { class: 'fh-git-last-change' }, muted('Загружаем последний коммит файла…'));
     let result;
     try {
       result = await command('file', { path, ref: at });
@@ -499,19 +711,23 @@ export function githubWorkspace(hub) {
         image.src = object;
         content = image;
       }
-      middle.replaceChildren(tabs(), row(el('strong', null, path), download,
+      replace(middle, tabs(), breadcrumbs(path, true), el('div', { class: 'fh-row fh-git-file-actions' }, download,
         data?.text != null && button('Копировать код', () => hub.copy(data.text)),
-        gitLink(active, '/blob/' + encodeURIComponent(at) + '/' + gitPath(path))), content);
+        data?.text != null && !pinnedRevision && canWrite() && active.canPush && !active.archived &&
+          button('Редактировать в Live', () => liveFromRepository(hub, project, active.id, selectedBranch, path)),
+        gitLink(active, '/blob/' + encodeURIComponent(at) + '/' + gitPath(path))), lastChange, content);
     } catch (error) {
       if (!matches()) return;
-      middle.replaceChildren(tabs(), pane(path, muted(notice(error)), download, gitLink(active, '/blob/' + encodeURIComponent(at) + '/' + gitPath(path))));
+      replace(middle, tabs(), breadcrumbs(path, true), pane('Не удалось открыть файл', muted(notice(error)),
+        button('Повторить', () => void showFile(path, revision)), download, gitLink(active, '/blob/' + encodeURIComponent(at) + '/' + gitPath(path))));
     }
     const commits = await loadHistory;
     if (!matches()) return;
+    replace(lastChange, commits.length ? commitRow(commits[0]) : muted('Сведения о последнем коммите недоступны.'));
     const linked = await relatedTasks(linkTarget);
     if (!matches()) return;
-    right.replaceChildren(pane('Файл', path, result && row(muted(size(result.size)), badge(abbreviated(result.sha)))),
-      pane('История файла', simpleList(commits, commitRow, 'Коммиты не найдены')),
+    replace(right, pane('Файл', path, result && row(muted(size(result.size)), badge(abbreviated(result.sha)))),
+      pane('История файла', simpleList(commits.slice(1), commitRow, commits.length ? 'Более ранних коммитов нет' : 'Коммиты не найдены')),
       pane('Связанные задачи', linked, canWrite() && button('Связать файл', () => taskPicker(hub, project, active, linkTarget))));
   }
 
@@ -526,13 +742,13 @@ export function githubWorkspace(hub) {
   async function showHistory(page = 1) {
     selectedScreen = 'history';
     const ticket = ++fileEpoch;
-    middle.replaceChildren(tabs(), muted('Загружаем коммиты…'));
+    replace(middle, tabs(), muted('Загружаем коммиты…'));
     await action(async () => {
       const items = await command('history', { ref: currentRef(), page });
       if (!authorized() || ticket !== fileEpoch) return;
-      middle.replaceChildren(tabs(), pane('История ветки', simpleList(items, commitRow),
+      replace(middle, tabs(), pane('История ветки', simpleList(items, commitRow),
         row(page > 1 && button('Назад', () => void showHistory(page - 1)), items.length === 30 && button('Далее', () => void showHistory(page + 1)))));
-      right.replaceChildren(pane('Ветка', selectedBranch, head && commitRow(head),
+      replace(right, pane('Ветка', selectedBranch, head && commitRow(head),
         canWrite() && button('Связать ветку', () => taskPicker(hub, project, active, { kind: 'branch', target: selectedBranch }))));
     });
   }
@@ -544,7 +760,7 @@ export function githubWorkspace(hub) {
     hub.dialog(file.path, panel, project);
     const results = await Promise.allSettled(paths.map((path, index) => command('file', { path, ref: index ? rightRef : leftRef })));
     if (!panel.isConnected) return;
-    panel.replaceChildren(el('div', { class: 'fh-columns' }, results.map((item, index) =>
+    replace(panel, el('div', { class: 'fh-columns' }, results.map((item, index) =>
       pane(index ? 'Новая версия' : 'Предыдущая версия',
         item.status === 'fulfilled' && item.value.preview?.text != null ? codeView(item.value.preview.text, paths[index]) :
           muted(item.status === 'rejected' ? notice(item.reason) : 'Текстовый предпросмотр недоступен')))));
@@ -553,14 +769,14 @@ export function githubWorkspace(hub) {
   async function showCommit(sha) {
     selectedScreen = 'commit';
     const ticket = ++fileEpoch;
-    middle.replaceChildren(tabs(), muted('Загружаем изменения коммита…'));
+    replace(middle, tabs(), muted('Загружаем изменения коммита…'));
     await action(async () => {
       const data = await command('commit', { sha });
       if (!authorized() || ticket !== fileEpoch) return;
-      middle.replaceChildren(tabs(), pane(firstLine(data.message), el('p', { class: 'fh-text' }, data.message.split('\n').slice(1).join('\n')),
+      replace(middle, tabs(), pane(firstLine(data.message), el('p', { class: 'fh-text' }, data.message.split('\n').slice(1).join('\n')),
         diffView(data.files, data.parents[0] && ((file) => void showVersions(file, data.parents[0], data.sha))),
         data.limited && muted('Показаны первые 100 изменённых файлов.')));
-      right.replaceChildren(pane('Коммит', data.sha, muted(data.author), muted(time(data.date)),
+      replace(right, pane('Коммит', data.sha, muted(data.author), muted(time(data.date)),
         data.stats && row(badge(`+${data.stats.additions}`, 'online'), badge(`−${data.stats.deletions}`, 'urgent')),
         gitLink(active, '/commit/' + data.sha), canWrite() && button('Связать коммит', () =>
           taskPicker(hub, project, active, { kind: 'commit', target: data.sha }))));
@@ -570,31 +786,31 @@ export function githubWorkspace(hub) {
   async function showPulls(state = 'open', page = 1) {
     selectedScreen = 'pulls';
     const ticket = ++fileEpoch;
-    middle.replaceChildren(tabs(), muted('Загружаем Pull Requests…'));
+    replace(middle, tabs(), muted('Загружаем Pull Requests…'));
     await action(async () => {
       const result = await command('pulls', { state, page });
       if (!authorized() || ticket !== fileEpoch) return;
-      middle.replaceChildren(tabs(), pane('Pull Requests',
+      replace(middle, tabs(), pane('Pull Requests',
         label('Состояние', select([['open','Открытые'],['closed','Закрытые и объединённые'],['all','Все']], state,
           { onchange: (event) => void showPulls(event.target.value) })),
         simpleList(result, (item) => row(button(`#${item.number} ${item.title}`, () => void showPull(item.number), false, { class: 'fh-entry-link' }),
           badge(statusLabels[item.state]), muted(item.author)), 'Pull Requests не найдены'),
         row(page > 1 && button('Назад', () => void showPulls(state, page - 1)), result.length === 30 && button('Далее', () => void showPulls(state, page + 1)))));
-      right.replaceChildren();
+      replace(right);
     });
   }
 
   async function showPull(number, page = 1) {
     selectedScreen = 'pull';
     const ticket = ++fileEpoch;
-    middle.replaceChildren(tabs(), muted('Загружаем Pull Request…'));
+    replace(middle, tabs(), muted('Загружаем Pull Request…'));
     await action(async () => {
       const result = await command('pull', { number, page });
       if (!authorized() || ticket !== fileEpoch) return;
-      middle.replaceChildren(tabs(), pane(`#${number} ${result.title}`, markdown(result.body),
+      replace(middle, tabs(), pane(`#${number} ${result.title}`, markdown(result.body),
         diffView(result.files), row(page > 1 && button('Назад', () => void showPull(number, page - 1)),
           result.more && button('Следующие файлы', () => void showPull(number, page + 1)))));
-      right.replaceChildren(pane('Pull Request', row(badge(statusLabels[result.state]), muted(result.author)),
+      replace(right, pane('Pull Request', row(badge(statusLabels[result.state]), muted(result.author)),
         muted(`${result.head} → ${result.base}`), muted(time(result.createdAt)),
         muted(statusLabels[result.checks] || result.checks || 'Статус проверок недоступен'), gitLink(active, '/pull/' + number),
         canWrite() && button('Связать Pull Request', () => taskPicker(hub, project, active, { kind: 'pull', target: String(number) }))));
@@ -607,10 +823,10 @@ export function githubWorkspace(hub) {
     hub.form('Сравнить ветки', el('form', { class: 'fh-form' }, label('Базовая ветка', base), label('Сравниваемая ветка', head)), async () => {
       const result = await command('compare', { base: base.value.trim(), head: head.value.trim() });
       selectedScreen = 'compare';
-      middle.replaceChildren(tabs(), pane('Различия веток', row(badge(`Впереди · ${result.ahead}`), badge(`Позади · ${result.behind}`)),
+      replace(middle, tabs(), pane('Различия веток', row(badge(`Впереди · ${result.ahead}`), badge(`Позади · ${result.behind}`)),
         diffView(result.files, (file) => void showVersions(file, result.base, result.head)),
         result.limited && muted('Показаны первые 100 изменённых файлов.')));
-      right.replaceChildren(pane('Коммиты сравнения', simpleList(result.commits, commitRow)));
+      replace(right, pane('Коммиты сравнения', simpleList(result.commits, commitRow)));
     }, 'Сравнить', project);
   }
 
@@ -637,7 +853,7 @@ export function githubWorkspace(hub) {
       const result = await command('createPull', { title: title.value, base: base.value.trim(), head: head.value.trim(), body: description.value });
       if (result.canceled) throw new Error('Создание Pull Request отменено');
       await showPull(result.number);
-      if (!result.journalSaved) { message = 'Pull Request создан, журнал обновится при синхронизации'; renderToolbar(); }
+      if (!result.journalSaved) { message = 'Pull Request создан, не удалось сохранить автора FHub в журнал'; renderToolbar(); }
     }, 'Проверить и подтвердить', project);
   }
 
@@ -648,7 +864,7 @@ export function githubWorkspace(hub) {
     pendingTarget = null;
     requested.delete(hub);
     const repo = repos.find((item) => item.id === target.repository);
-    if (!repo) { middle.replaceChildren(pane('Репозиторий недоступен', muted('Проверьте доступ GitHub к связанной записи.'))); return true; }
+    if (!repo) { replace(middle, pane('Репозиторий недоступен', muted('Проверьте доступ GitHub к связанной записи.'))); return true; }
     if (target.kind === 'taskBranch') {
       void chooseRepository(repo).then(() => { if (authorized() && active?.id === repo.id) branchDialog(target.target); });
     } else void chooseRepository(repo, target);
@@ -664,6 +880,7 @@ export function githubWorkspace(hub) {
         return;
       }
       detachedAt = null;
+      if (Date.now() - lastListCheck >= 30000) void syncBindings();
       if (active && Date.now() - lastCheck >= 120000) void refresh(false);
     }, 12000);
   }
@@ -671,6 +888,7 @@ export function githubWorkspace(hub) {
     if (detachedAt) {
       detachedAt = null;
       schedule();
+      if (Date.now() - lastListCheck >= 12000) void syncBindings();
       if (active) void refresh(false, false);
     }
   }, dispose() { live = false; epoch += 1; clearInterval(timer); root.replaceChildren(); } };
@@ -684,11 +902,11 @@ export function githubTaskPane(hub, task) {
   const box = stack(button('Загрузить связанные записи GitHub', () => hub.run(load)),
     hub.canWrite(task.project_id) && button('Связать репозиторий или создать рабочую ветку', () => hub.run(choose)));
   async function load() {
-    box.replaceChildren(muted('Проверяем доступ к GitHub…'));
+    replace(box, muted('Проверяем доступ к GitHub…'));
     try {
       const items = await remote(hub, 'taskLinks', { project: task.project_id, task: task.id });
       if (!box.isConnected) return;
-      box.replaceChildren(simpleList(items, (item) => row(badge(caption[item.kind]), item.repository.name,
+      replace(box, simpleList(items, (item) => row(badge(caption[item.kind]), item.repository.name,
         button(item.target || 'Открыть репозиторий', () => openGitHubTarget(hub, task.project_id, {
           repository: item.repository_id, kind: item.kind, target: item.target, revision: item.revision,
         }), false, { class: 'fh-entry-link' }),
@@ -697,7 +915,7 @@ export function githubTaskPane(hub, task) {
           await load();
         }))), 'Доступных связанных записей пока нет'),
       hub.canWrite(task.project_id) && button('Связать репозиторий или создать рабочую ветку', () => hub.run(choose)));
-    } catch (error) { if (box.isConnected) box.replaceChildren(muted(hub.errorText(error)), button('Повторить', () => void load())); }
+    } catch (error) { if (box.isConnected) replace(box, muted(hub.errorText(error)), button('Повторить', () => void load())); }
   }
   async function choose() {
     const repos = await remote(hub, 'linked', { project: task.project_id });
@@ -715,19 +933,19 @@ export function githubTaskPane(hub, task) {
 export function githubJournal(hub) {
   const state = el('div', { class: 'fh-stack' }, muted('Проверяем доступ к событиям GitHub…'));
   const project = hub.projectId;
-  if (!project) { state.replaceChildren(muted('Выберите проект для просмотра событий GitHub.')); return state; }
+  if (!project) { replace(state, muted('Выберите проект для просмотра событий GitHub.')); return state; }
   async function load() {
     try {
       const items = await remote(hub, 'journal', { project });
       if (!state.isConnected) return;
-      state.replaceChildren(simpleList(items, (item) => stack(
+      replace(state, simpleList(items, (item) => stack(
         row(badge(eventLabels[item.kind]), item.repository.name, muted(hub.project(project)?.title)),
-        row(item.title, muted(item.actor), muted(time(item.occurred_at))),
+        row(item.title, muted(item.actor_fhub ? (hub.data.members.find(member => member.id === item.actor_fhub)?.name || item.actor) : item.actor), muted(time(item.occurred_at))),
         row(['commit','pull_open','pull_merged','branch','updated'].includes(item.kind) &&
           button('Открыть', () => openGitHubTarget(hub, project, { repository: item.repository_id,
             kind: item.kind.startsWith('pull') ? 'pull' : item.kind === 'updated' ? 'commit' : item.kind, target: item.target })),
         item.kind === 'release' && gitLink(item.repository, '/releases'))), 'Доступных событий пока нет'));
-    } catch (error) { if (state.isConnected) state.replaceChildren(muted(hub.errorText(error)), button('Повторить', () => void load())); }
+    } catch (error) { if (state.isConnected) replace(state, muted(hub.errorText(error)), button('Повторить', () => void load())); }
   }
   queueMicrotask(() => { if (state.isConnected) void load(); });
   return state;

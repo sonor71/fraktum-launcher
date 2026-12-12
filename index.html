@@ -1,198 +1,134 @@
 <!doctype html>
-<html lang="ру">
+<html lang="ru">
 <head>
   <meta charset="utf-8">
   <title>Fraktum Launcher</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob: http://127.0.0.1:* http://localhost:* https://*.supabase.co https://api.github.com https://github.com https://objects.githubusercontent.com; script-src 'self' 'sha256-VhPOzBuq1s4o/tQbaiUcr8/F/AvER6zZHYO2ZU5+YRI='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' http://127.0.0.1:* http://localhost:* https://*.supabase.co https://api.github.com https://github.com https://objects.githubusercontent.com; media-src 'self' data: blob:; object-src 'none'; base-uri 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob: http://127.0.0.1:* http://localhost:* https://*.supabase.co https://api.github.com https://github.com https://objects.githubusercontent.com; script-src 'self' 'sha256-HaPkE5JQT/Ae6E8CLLlY/E3PY8JRaySNcBzOzxJdoeQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co https://16c0d51e8c6d8e76fa515c676ad928de.supa.tatnet.cloud/storage/v1/object/public/avatars/; connect-src 'self' http://127.0.0.1:* http://localhost:* https://*.supabase.co https://16c0d51e8c6d8e76fa515c676ad928de.supa.tatnet.cloud https://api.github.com https://github.com https://objects.githubusercontent.com; media-src 'self' data: blob:; object-src 'none'; base-uri 'self';">
   <link rel="stylesheet" href="./fhub/workspace.css">
   <link rel="stylesheet" href="./fhub/github.css">
   <link rel="stylesheet" href="./fhub/live.css">
   <link rel="stylesheet" href="./fhub/comms.css">
   <link rel="stylesheet" href="./fhub/runtime.css">
   <link rel="stylesheet" href="./fhub/intelligence.css">
-  <style>
-    :root{
-      --bg:#0b1120; --panel:#0e152a; --panel2:#0b142a; --card:#0f1833;
-      --text:#e7eefc; --muted:#98a9ca; --accent:#3eb7ff; --ok:#27c17d; --offline:#56637d;
-      --border:rgba(255,255,255,.08); --shadow:0 10px 30px rgba(0,0,0,.35);
-      --r:16px; --r2:12px;
-    }
-    *{box-sizing:border-box}
-    html,body{height:100%}
-    body{margin:0;background:linear-gradient(180deg,#0b1120,#0a0f1b);color:var(--text);font:14px/1.5 system-ui,Segoe UI,Inter,Arial}
-
-    .app{display:grid;grid-template-columns:240px 1fr;height:100vh}
-
-    /* sidebar */
-    .sidebar{background:linear-gradient(180deg,#0d142b,#0b1327);border-right:1px solid var(--border);padding:14px 12px;display:flex;gap:12px;flex-direction:column}
-    .brand{display:grid;gap:8px;place-items:start;padding:8px}
-    .brand img{width:42px;height:42px;border-radius:10px;filter:drop-shadow(0 6px 16px rgba(0,0,0,.4))}
-    .nav{display:flex;flex-direction:column;gap:8px;margin-top:6px}
-    .nav-btn{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:transparent;border:1px solid var(--border);color:var(--text);cursor:pointer}
-    .nav-btn.active{background:rgba(62,183,255,.12);outline:2px solid var(--accent)}
-    .side-note{margin-top:auto;color:var(--muted);font-size:12px;opacity:.8}
-
-    /* content */
-    .content{display:flex;flex-direction:column;gap:14px;padding:14px 18px 18px}
-
-    .topbar{display:flex;align-items:center;justify-content:space-between}
-    .title{font-weight:700;letter-spacing:.3px}
-    .chip{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:999px;border:1px solid var(--border);background:#0e1832;cursor:pointer}
-    .chip-ava{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:#09132a;border:1px solid rgba(62,183,255,.35);font-weight:800;color:#cfe0ff}
-    .chip-name{max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-    /* hero + info bar */
-    .hero{position:relative;border-radius:18px;min-height:380px;background:#0d1426 center/cover no-repeat;border:1px solid var(--border);box-shadow:var(--shadow);overflow:hidden}
-    .hero .play-wrap{position:absolute;left:50%;top:48%;transform:translate(-50%,-50%);display:grid;gap:10px;place-items:center}
-    .play{padding:12px 26px;border-radius:999px;border:0;background:linear-gradient(180deg,#4ec2ff,#2aa4e6);color:#071323;font-weight:800;cursor:pointer;box-shadow:0 10px 28px rgba(62,183,255,.35)}
-    .info-bar{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(180deg,rgba(8,12,20,.0),rgba(8,12,20,.92));padding:14px 16px}
-    .info-title{font-weight:800;margin-bottom:2px;text-shadow:0 3px 14px rgba(0,0,0,.5)}
-    .info-text{color:#c6d4f5}
-
-    .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-
-    .install-strip{display:flex;align-items:center;gap:12px;min-width:min(620px,100%);flex:1 1 520px}
-    .download-progress{display:grid;gap:6px;min-width:240px;flex:1 1 280px}
-    .download-progress-top{display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:12px;font-weight:800}
-    .download-progress-top b{color:#dff7ff}
-    .download-progress-track{height:10px;border-radius:999px;background:rgba(0,0,0,.32);border:1px solid rgba(255,255,255,.10);overflow:hidden;box-shadow:inset 0 1px 6px rgba(0,0,0,.45)}
-    .download-progress-fill{display:block;width:0%;height:100%;border-radius:inherit;background:linear-gradient(90deg,#27d3c0,#4ec2ff);box-shadow:0 0 18px rgba(62,183,255,.45);transition:width .22s ease}
-    .btn{background:#0e1832;border:1px solid var(--border);color:var(--text);padding:10px 12px;border-radius:10px;cursor:pointer}
-    .btn.primary{background:linear-gradient(180deg,#27d3c0,#1bb3a2);border:0}
-    .input,.select{background:#0e1832;border:1px solid var(--border);color:var(--text);padding:10px 12px;border-radius:10px}
-
-    /* modal account */
-    .modal{position:fixed;inset:0;display:none}
-    .modal.show{display:block}
-    .backdrop{position:absolute;inset:0;background:rgba(4,8,16,.55);backdrop-filter:blur(8px)}
-    .dialog{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(920px,94vw);max-height:90vh;overflow:auto;border-radius:20px;border:1px solid var(--border);background:linear-gradient(180deg,#0f1730,#0f1833);padding:16px;box-shadow:var(--shadow)}
-    .acc-grid{display:grid;grid-template-columns:280px 1fr;gap:16px}
-
-    /* профиль */
-    .avatar{position:relative;width:84px;height:84px;border-radius:50%;background:#0b1326;border:1px solid rgba(62,183,255,.35);overflow:hidden}
-    .status{position:absolute;right:0;bottom:0;width:14px;height:14px;border-radius:50%;background:var(--ok);border:2px solid #0f1833}
-    .edit-row{display:flex;align-items:center;gap:8px}
-    .editor{display:grid;gap:10px;margin-top:8px}
-    .card{background:#0f1833;border:1px solid var(--border);border-radius:16px;padding:12px}
-    .card h4{margin:0 0 8px 0}
-    .friends-row{display:flex;align-items:center;gap:10px}
-    .friend-dot{position:relative;width:36px;height:36px;border-radius:50%;background:#1c2a4b;border:1px solid var(--border)}
-    .friend-dot .s{position:absolute;right:-2px;bottom:-2px;width:10px;height:10px;border-radius:50%;background:var(--offline);border:2px solid #0f1833}
-    .games .item,.comments .item{display:flex;align-items:center;justify-content:space-between;padding:10px;border-radius:12px;border:1px solid var(--border);background:#0e1832;margin-top:8px}
-    .tabs{display:flex;gap:8px;margin-bottom:10px}
-    .tab{background:#0e1832;border:1px solid var(--border);color:var(--text);padding:8px 12px;border-radius:10px;cursor:pointer}
-    .tab.active{background:rgba(62,183,255,.15);outline:1px solid rgba(62,183,255,.4)}
-    .hidden{display:none !important}
-    .muted{color:var(--muted)}
-
-    /* NEW: список друзей + контекстное меню + модалка профиля */
-    .friends-list{display:flex;flex-direction:column;gap:8px;margin-top:12px}
-    .friend-item{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:12px;border:1px solid var(--border);background:#0e1832;cursor:default}
-    .friend-left{display:flex;align-items:center;gap:10px}
-    .friend-ava{position:relative;width:28px;height:28px;border-radius:50%;overflow:hidden;background:#0b1326;border:1px solid rgba(62,183,255,.35)}
-    .friend-dot-s{position:absolute;right:-2px;bottom:-2px;width:12px;height:12px;border-radius:50%;border:2px solid #0f1833}
-    .friend-menu{position:fixed;z-index:70;background:#0f1833;border:1px solid var(--border);border-radius:12px;padding:6px;display:none;min-width:180px}
-    .friend-menu button{display:block;width:100%;text-align:left;background:transparent;border:0;color:var(--text);padding:8px;border-radius:8px;cursor:pointer}
-    .friend-menu button:hover{background:rgba(255,255,255,.06)}
-
-    /* модалка профиля друга */
-    .friend-dialog .head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
-    .friend-dialog .ava{position:relative;width:64px;height:64px;border-radius:50%;overflow:hidden;background:#0b1326;border:1px solid rgba(62,183,255,.35)}
-    .friend-dialog .dot{position:absolute;right:0;bottom:0;width:14px;height:14px;border-radius:50%;border:2px solid #0f1833}
-    .friend-dialog .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-    .friend-dialog h4{margin:0 0 6px}
-
-    /* === ADD: аватар в чипе остаётся кругом и не вылезает === */
-    .chip-ava{overflow:hidden}
-    .chip-ava img{width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}
-    
-    .friend-dot img {
-  width:100%;
-  height:100%;
-  object-fit:cover;
-  border-radius:50%;
-  display:block;
-}
-
-  </style>
+  <link rel="stylesheet" href="./launcher.css">
+  <link rel="stylesheet" href="./fhub/polish.css">
 </head>
 <body>
   <div class="app">
     <!-- LEFT -->
     <aside class="sidebar">
       <div class="brand">
-        <img src="./assets/logo-32.png" alt="Fraktum">
+        <img src="./assets/logo-32.png" alt=""> <strong>Fraktum Studio</strong>
       </div>
-      <nav class="nav">
-        <button id="btnNovel"  class="nav-btn active">новела</button>
-        <button id="btnCards"  class="nav-btn">карточная игра</button>
-        <button id="btnFHub" class="nav-btn" hidden>FHub</button>
+      <nav class="nav" aria-label="Разделы лаунчера">
+        <button id="btnNovel" class="nav-btn active" type="button" aria-label="Новелла" aria-current="page"><span class="nav-mark" aria-hidden="true">▤</span><span class="nav-label">Новелла</span></button>
+        <button id="btnCards" class="nav-btn" type="button" aria-label="Карточная игра"><span class="nav-mark" aria-hidden="true">◇</span><span class="nav-label">Карточная игра</span></button>
+        <button id="btnFHub" class="nav-btn" type="button" aria-label="FHub" hidden><span class="nav-mark" aria-hidden="true">⌘</span><span class="nav-label">FHub</span></button>
       </nav>
+      <button id="betaUpdateIndicator" class="btn update-indicator" type="button" hidden>Доступно обновление</button>
       <div class="side-note" id="launcherVersion">Fraktum Launcher</div>
     </aside>
 
     <!-- MAIN -->
     <main class="content" id="launcherContent">
       <div class="topbar">
-        <div class="title">какая-нибудь информация</div>
-        <div id="userChip" class="chip" title="Открыть профиль">
-          <div id="chipAva"  class="chip-ava">U</div>
-          <div id="chipName" class="chip-name">User</div>
-        </div>
+        <div class="title">Библиотека игр</div>
+        <button id="userChip" class="chip" type="button" aria-haspopup="dialog" aria-controls="modal" aria-expanded="false" aria-label="Открыть профиль">
+          <span id="chipAva" class="chip-ava" aria-hidden="true">Г</span>
+          <span id="chipName" class="chip-name">Гость</span>
+        </button>
       </div>
 
       <div id="launcherGame">
-      <section id="hero" class="hero" style="background-image:url('./assets/novel.jpg')">
-        <div class="play-wrap">
-          <button id="btnPlay" class="play">играть</button>
-        </div>
-        <div class="info-bar">
-          <div id="gameTitle" class="info-title">Новела</div>
-          <div id="infoText"  class="info-text">Информация об игре: что это за игра и что она из себя представляет.</div>
-        </div>
-      </section>
+        <section id="hero" class="hero" data-game="novel" aria-labelledby="gameTitle">
+          <div class="hero-art novel" aria-hidden="true"></div>
+          <div class="hero-art cards" aria-hidden="true"></div>
+          <div class="hero-copy">
+            <h1 id="gameTitle" class="info-title">Новелла</h1>
+            <p id="infoText" class="info-text">Ветвящийся сюжет, выборы и разные концовки.</p>
+            <button id="btnPlay" class="play" type="button">Играть</button>
+          </div>
+        </section>
 
-      <!-- game actions + сейвы -->
-      <section class="card">
-        <div class="row">
-          <div class="install-strip">
-            <button id="btnInstallGame" class="btn primary">Скачать игру</button>
-            <div id="gameProgress" class="download-progress hidden" aria-hidden="true">
-              <div class="download-progress-top">
-                <span id="gameProgressLabel">Скачивание</span>
-                <b id="gameProgressPercent">0%</b>
-              </div>
-              <div class="download-progress-track">
-                <span id="gameProgressFill" class="download-progress-fill"></span>
+        <section class="card game-tools" aria-labelledby="gameToolsTitle">
+          <div class="game-install">
+            <h2 id="gameToolsTitle">Установка</h2>
+            <div class="install-strip">
+              <button id="btnInstallGame" class="btn" type="button">Скачать игру</button>
+              <span id="gameInstallStatus" class="muted" role="status"></span>
+              <div id="gameProgress" class="download-progress hidden" aria-hidden="true">
+                <div class="download-progress-top">
+                  <span id="gameProgressLabel">Скачивание</span>
+                  <b id="gameProgressPercent" aria-hidden="true">0%</b>
+                </div>
+                <div id="gameProgressTrack" class="download-progress-track" role="progressbar" aria-labelledby="gameProgressLabel" aria-valuenow="0">
+                  <span id="gameProgressFill" class="download-progress-fill"></span>
+                </div>
               </div>
             </div>
-            <span id="gameInstallStatus" class="muted">готово</span>
           </div>
-
-          <div style="flex:1"></div>
-          <input id="saveFile" type="file" accept=".zip" class="input" style="max-width:280px">
-          <select id="slot" class="select" style="width:120px">
-            <option value="slot1">slot1</option><option value="slot2">slot2</option>
-          </select>
-          <button id="btnUpload" class="btn primary">Загрузить сейв</button>
-          <button id="btnDownload" class="btn">Скачать сейв</button>
-        </div>
-        <div id="saveMeta" class="muted" style="margin-top:6px">slot1: пусто | slot2: пусто</div>
-      </section>
+          <div id="saveSection" class="save-section">
+            <h2>Сохранения</h2>
+            <div class="save-actions">
+              <label class="btn">Выбрать ZIP
+                <input id="saveFile" type="file" accept=".zip" class="visually-hidden" aria-describedby="saveFileName">
+              </label>
+              <span id="saveFileName" class="muted save-file-name" aria-live="polite">Архив не выбран</span>
+              <select id="slot" class="select" aria-label="Слот сохранения">
+                <option value="slot1">Слот 1</option><option value="slot2">Слот 2</option>
+              </select>
+              <button id="btnUpload" class="btn" type="button">Загрузить сейв</button>
+              <button id="btnDownload" class="btn" type="button">Скачать сейв</button>
+            </div>
+            <div id="saveMeta" class="muted">slot1: пусто | slot2: пусто</div>
+          </div>
+        </section>
+        <section id="cardDistribution" class="card distribution-panel" hidden aria-labelledby="cardDistributionTitle">
+          <h2 id="cardDistributionTitle">Fraktum TCG</h2>
+          <p id="cardVersions" class="muted" aria-live="polite"></p>
+          <p id="cardFolder" class="muted distribution-path"></p>
+          <div class="row distribution-actions">
+            <button type="button" class="btn" data-card-action="choose">Папка установки</button>
+            <button type="button" class="btn" data-card-action="verify">Проверить файлы</button>
+            <button type="button" class="btn" data-card-action="repair">Восстановить</button>
+            <button type="button" class="btn" data-card-action="rollback">Вернуть предыдущую</button>
+            <button type="button" class="btn" data-card-action="remove">Удалить игру</button>
+            <button type="button" class="btn" data-card-action="pause" hidden>Пауза</button>
+            <button type="button" class="btn" data-card-action="resume" hidden>Продолжить</button>
+            <button type="button" class="btn" data-card-action="cancel" hidden>Отменить загрузку</button>
+          </div>
+          <details class="distribution-history">
+            <summary>Обновления</summary>
+            <div id="cardReleaseHistory"></div>
+          </details>
+        </section>
       </div>
       <section id="fhubWorkspace" aria-label="FHub" hidden></section>
     </main>
   </div>
 
+  <dialog id="betaUpdateDialog" class="modal distribution-update" aria-labelledby="betaUpdateTitle">
+    <div class="modal-body">
+      <h2 id="betaUpdateTitle">Обновление лаунчера</h2>
+      <p id="betaUpdateMeta" class="muted"></p>
+      <div id="betaUpdateNotes" class="update-notes"></div>
+      <p id="betaUpdateProgress" role="status"></p>
+      <progress id="betaUpdateBar" max="100" hidden aria-label="Загрузка обновления лаунчера"></progress>
+      <div class="row distribution-actions">
+        <button id="betaUpdateNow" type="button" class="btn primary">Обновить сейчас</button>
+        <button id="betaUpdateLater" type="button" class="btn">Позже</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- ACCOUNT MODAL -->
-  <div id="modal" class="modal" aria-hidden="true">
-    <div class="backdrop" data-close></div>
-    <div class="dialog">
+  <dialog id="modal" class="modal" aria-label="Профиль и настройки">
       <div class="tabs">
-        <button id="tabProfileBtn" class="tab active">Профиль</button>
-        <button id="tabLoginBtn"   class="tab">Вход</button>
-        <button id="tabInboxBtn"   class="tab">Почта</button>
+        <button id="tabProfileBtn" class="tab active" aria-pressed="true" autofocus>Профиль</button>
+        <button id="tabLoginBtn"   class="tab" aria-pressed="false">Вход</button>
+        <button id="tabInboxBtn"   class="tab" aria-pressed="false">Почта</button>
+        <button id="tabSettingsBtn" class="tab" aria-pressed="false">Настройки</button>
         <div style="flex:1"></div>
         <button id="accClose" class="tab">Закрыть</button>
       </div>
@@ -212,10 +148,10 @@
             <div id="editor" class="editor hidden">
               <label class="btn">
                 изменить аву
-                <input id="avatarFile" type="file" accept="image/*" hidden>
+                <input id="avatarFile" type="file" accept="image/*" class="visually-hidden">
               </label>
               <div class="row">
-                <input id="nick" class="input" placeholder="сменить ник">
+                <input id="nick" class="input" aria-label="Имя профиля" placeholder="сменить ник">
                 <button id="btnSaveNick" class="btn primary">сохранить</button>
               </div>
               <!-- NEW: выход из аккаунта -->
@@ -226,7 +162,7 @@
           <div class="card" style="margin-top:12px">
             <h4>добавить в друзья</h4>
             <div class="row">
-              <input id="friendSearch" class="input" placeholder="ник игрока">
+              <input id="friendSearch" class="input" aria-label="Имя игрока" placeholder="ник игрока">
               <button id="btnFind" class="btn">добавить</button>
             </div>
             <div class="friends-row" style="margin-top:10px">
@@ -254,23 +190,34 @@
             <h4>комментарии других игроков на аккаунт</h4>
             <div id="commentsList" class="muted">Комментов пока нет.</div>
             <div class="row" style="margin-top:10px">
-              <input id="commentText" class="input" placeholder="написать комментарий…">
+              <input id="commentText" class="input" aria-label="Комментарий к вашему профилю" placeholder="написать комментарий…">
               <button id="btnComment" class="btn primary">отправить</button>
             </div>
           </div>
         </div>
       </section>
 
+      <section id="tabSettings" class="card hidden" aria-label="Настройки подключения">
+        <h4>Подключение к серверам</h4>
+        <button id="btnDiagnoseServers" type="button" class="btn">Проверить подключение</button>
+        <div id="serverDiagnostics" class="muted" role="status" aria-live="polite"></div>
+        <div id="publicBetaUpdates" class="hidden">
+          <h4>Обновления Public Beta</h4>
+          <button id="btnCheckBetaUpdate" type="button" class="btn">Проверить обновления</button>
+          <p id="publicBetaUpdateStatus" class="muted" role="status"></p>
+        </div>
+      </section>
+
       <!-- LOGIN -->
-      <section id="tabLogin" class="card hidden">
+      <section id="tabLogin" class="card login-form hidden">
         <div class="row" style="gap:16px;align-items:flex-end;flex-wrap:wrap">
           <div style="flex:1 1 240px">
-            <label class="muted">email</label>
-            <input id="loginEmail" class="input" placeholder="you@mail.com">
+            <label for="loginEmail">Электронная почта</label>
+            <input id="loginEmail" type="email" autocomplete="email" class="input" placeholder="you@mail.com">
           </div>
           <div style="flex:1 1 180px">
-            <label class="muted">код</label>
-            <input id="loginCode" class="input" placeholder="123456" inputmode="numeric" pattern="[0-9]*">
+            <label for="loginCode">Код из письма</label>
+            <input id="loginCode" class="input" placeholder="123456" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*">
           </div>
           <button id="btnSendCode" class="btn">отправить код</button>
           <button id="btnLogin" class="btn primary">войти</button>
@@ -291,18 +238,12 @@
           <div id="inboxOut" class="muted">нет исходящих заявок</div>
         </div>
       </section>
+    <div id="friendMenu" class="friend-menu" popover="manual">
+      <button id="openFriendProfile" type="button">Открыть профиль</button>
     </div>
-  </div>
+  </dialog>
 
-  <!-- NEW: контекстное меню друга -->
-  <div id="friendMenu" class="friend-menu">
-    <button id="openFriendProfile">Открыть профиль</button>
-  </div>
-
-  <!-- NEW: модалка профиля друга -->
-  <div id="friendModal" class="modal">
-    <div class="backdrop" data-close></div>
-    <div class="dialog friend-dialog">
+  <dialog id="friendModal" class="modal friend-dialog" aria-labelledby="fNick">
       <div class="head">
         <div class="ava"><img id="fAva" alt="" style="display:none;width:100%;height:100%;object-fit:cover"><span id="fDot" class="dot"></span></div>
         <div>
@@ -310,7 +251,7 @@
           <div id="fStatus" class="muted">оффлайн</div>
         </div>
         <div style="margin-left:auto">
-          <button id="closeFriend" class="btn">Закрыть</button>
+          <button id="closeFriend" class="btn" autofocus>Закрыть</button>
         </div>
       </div>
       <div class="grid">
@@ -329,12 +270,12 @@
         <h4>Комментарии</h4>
         <div id="friendComments"></div>
         <div class="row" style="margin-top:10px">
-          <input id="friendCommentText" class="input" placeholder="написать комментарий… (+rep)">
+          <input id="friendCommentText" class="input" aria-label="Комментарий к профилю игрока" placeholder="написать комментарий… (+rep)">
           <button id="friendCommentSend" class="btn primary">отправить</button>
         </div>
       </div>
-    </div>
-  </div>
+  </dialog>
+  <div id="launcherNotices" class="launcher-notices" role="status" aria-live="polite"></div>
 
   <script>
   ;(() => {
@@ -391,7 +332,7 @@
     const loginEmail = $('#loginEmail'), loginCode = $('#loginCode'), btnLogin = $('#btnLogin'), rememberMe = $('#rememberMe');
     const btnSendCode = $('#btnSendCode');
     const saveFile = $('#saveFile'), btnUpload = $('#btnUpload'), btnDownload = $('#btnDownload'), slot = $('#slot'), saveMeta = $('#saveMeta');
-    const saveControls = [saveFile, slot, btnUpload, btnDownload, saveMeta].filter(Boolean);
+    const saveSection = $('#saveSection');
     const inboxIn = $('#inboxIn'), inboxOut = $('#inboxOut');
     const friendMenu = $('#friendMenu'), openFriendProfileBtn = $('#openFriendProfile');
     const friendModal = $('#friendModal'), fAva = $('#fAva'), fDot = $('#fDot'), fNick = $('#fNick'), fStatus = $('#fStatus');
@@ -400,6 +341,79 @@
     const friendDots = document.querySelectorAll('.friends-row .friend-dot');
     let currentFriendId = null;
 
+    const notices = $('#launcherNotices');
+    const dialogTriggers = new WeakMap();
+    const entryAnimations = new WeakMap();
+    function focusIfVisible(target) {
+      if (target?.isConnected && !target.disabled && target.getClientRects().length) {
+        target.focus({ preventScroll: true });
+      }
+    }
+
+    function animateEntry(target) {
+      if (!target || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      entryAnimations.get(target)?.cancel();
+      entryAnimations.set(target, target.animate([{ opacity: .62, transform: 'translateY(4px)' },
+        { opacity: 1, transform: 'translateY(0)' }], { duration: 160, easing: 'ease-out' }));
+    }
+
+    function openDialog(dialog) {
+      if (dialog.open) return;
+      dialogTriggers.set(dialog, document.activeElement);
+      dialog.showModal();
+      if (dialog === modal) userChip.setAttribute('aria-expanded', 'true');
+    }
+
+    for (const dialog of [modal, friendModal]) {
+      let backdropPressed = false;
+      const outside = event => {
+        const rect = dialog.getBoundingClientRect();
+        return event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom);
+      };
+      on(dialog, 'pointerdown', event => { backdropPressed = outside(event); });
+      on(dialog, 'click', event => {
+        if (backdropPressed && outside(event)) dialog.close();
+        backdropPressed = false;
+      });
+      on(dialog, 'close', () => {
+        if (dialog.open) return;
+        if (dialog === modal) {
+          userChip.setAttribute('aria-expanded', 'false');
+          hideFriendMenu();
+        }
+        if (dialog.contains(notices)) (modal.open ? modal : document.body).append(notices);
+        const trigger = dialogTriggers.get(dialog);
+        if (!document.activeElement || document.activeElement === document.body || document.activeElement === trigger) {
+          focusIfVisible(trigger?.isConnected ? trigger : (modal.open ? accClose : userChip));
+        }
+      });
+    }
+
+    function notify(text, error = false) {
+      const current = [...document.querySelectorAll('dialog:modal')].at(-1);
+      const parent = current || document.body;
+      if (notices.parentNode !== parent) parent.append(notices);
+      const item = document.createElement('div');
+      item.className = error ? 'launcher-notice error' : 'launcher-notice';
+      item.textContent = text;
+      notices.append(item);
+      if (notices.childElementCount > 3) notices.firstElementChild.remove();
+      window.setTimeout(() => {
+        item.classList.add('leaving');
+        window.setTimeout(() => item.remove(), 150);
+      }, error ? 7000 : 4400);
+    }
+
+    function invalidField(field, text) {
+      field.setAttribute('aria-invalid', 'true');
+      focusIfVisible(field);
+      notify(text, true);
+    }
+    for (const field of [loginEmail, loginCode]) {
+      on(field, 'input', () => field.removeAttribute('aria-invalid'));
+    }
+
     const escapeHTML = (s) => String(s || '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
@@ -407,15 +421,26 @@
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
 
+    const busyFocus = new WeakSet();
     function setBusy(button, busy, text) {
       if (!button) return;
       if (busy) {
-        button.dataset.prevText = button.textContent;
+        if (!button.hasAttribute('aria-busy')) {
+          button.dataset.prevText = button.textContent;
+          if (document.activeElement === button) busyFocus.add(button);
+        }
+        button.setAttribute('aria-busy', 'true');
         button.textContent = text || 'загрузка…';
         button.disabled = true;
       } else {
-        button.textContent = button.dataset.prevText || button.textContent || 'готово';
-        button.disabled = false;
+        if (!button.hasAttribute('aria-busy')) return;
+        button.textContent = button.dataset.prevText || button.textContent;
+        delete button.dataset.prevText;
+        button.removeAttribute('aria-busy');
+        button.disabled = button.hasAttribute('data-game-busy');
+        const panel = button.closest('dialog');
+        if (busyFocus.delete(button) && (!panel || panel.open) &&
+            (document.activeElement === document.body || document.activeElement === panel)) focusIfVisible(button);
       }
     }
 
@@ -429,13 +454,15 @@
       refreshOtpButton();
     }
 
+    let otpTimer;
     function refreshOtpButton() {
       if (!btnSendCode) return;
       const left = secondsLeft(state.otpNextAllowedAt);
-      if (left > 0) {
+      if (left > 0 || btnSendCode.hasAttribute('aria-busy')) {
         btnSendCode.disabled = true;
-        btnSendCode.textContent = `подожди ${left}с`;
-        setTimeout(refreshOtpButton, 1000);
+        btnSendCode.textContent = btnSendCode.hasAttribute('aria-busy') ? 'Отправляем…' : `Повтор через ${left} с`;
+        clearTimeout(otpTimer);
+        if (left > 0) otpTimer = setTimeout(refreshOtpButton, 1000);
       } else {
         btnSendCode.disabled = false;
         btnSendCode.textContent = 'отправить код';
@@ -443,10 +470,12 @@
     }
 
     function setInstallStatus(text) {
-      if (gameInstallStatus) gameInstallStatus.textContent = text || '';
+      if (gameInstallStatus && gameInstallStatus.textContent !== text) gameInstallStatus.textContent = text || '';
     }
 
+    let progressTimer;
     function setProgressVisible(visible) {
+      clearTimeout(progressTimer);
       if (!gameProgress) return;
       gameProgress.classList.toggle('hidden', !visible);
       gameProgress.setAttribute('aria-hidden', visible ? 'false' : 'true');
@@ -455,19 +484,19 @@
     function setGameProgress(percent, label = 'Скачивание') {
       const safe = Math.max(0, Math.min(100, Math.round(Number(percent || 0))));
       setProgressVisible(true);
+      $('#gameProgressTrack').setAttribute('aria-valuenow', String(safe));
       if (gameProgressFill) gameProgressFill.style.width = `${safe}%`;
       if (gameProgressPercent) gameProgressPercent.textContent = `${safe}%`;
       if (gameProgressLabel) gameProgressLabel.textContent = label;
     }
 
     function hideGameProgressSoon() {
-      window.setTimeout(() => setProgressVisible(false), 850);
+      clearTimeout(progressTimer);
+      progressTimer = window.setTimeout(() => setProgressVisible(false), 850);
     }
 
     function setSaveControlsVisible(visible) {
-      saveControls.forEach((el) => {
-        el.style.display = visible ? '' : 'none';
-      });
+      saveSection.hidden = !visible;
     }
 
     function updateCardGameButtons() {
@@ -477,18 +506,20 @@
       const latest = cardGameStatus?.latestVersion;
       const current = cardGameStatus?.version;
 
-      if (btnPlay) {
-        btnPlay.textContent = !installed ? 'скачать' : updateAvailable ? 'обновить' : 'играть';
+      if (btnPlay && !btnPlay.hasAttribute('aria-busy')) {
+        btnPlay.textContent = !installed ? 'Установить' : updateAvailable ? 'Обновить' : 'Играть';
       }
 
-      if (btnInstallGame) {
+      if (btnInstallGame && !btnInstallGame.hasAttribute('aria-busy')) {
         btnInstallGame.textContent = !installed
-          ? 'Скачать карточную игру'
+          ? 'Установить карточную игру'
           : updateAvailable
             ? 'Обновить карточную игру'
-            : 'Переустановить карточную игру';
+            : 'Проверить обновления игры';
       }
 
+      renderCardDistribution();
+      if (cardGameStatus.latestError && !installed) { setInstallStatus(cardGameStatus.latestError); return; }
       if (updateAvailable) {
         setInstallStatus(`доступно обновление${latest ? `: ${latest}` : ''}${current ? ` • установлено ${current}` : ''}`);
       } else if (installed) {
@@ -498,7 +529,7 @@
       }
     }
 
-    async function refreshCardGameStatus({ checkLatest = true } = {}) {
+    async function refreshCardGameStatus({ checkLatest = true, force = false } = {}) {
       if (state.game !== 'cards') return null;
       const api = launcher();
       if (!api?.getCardGameStatus) {
@@ -506,13 +537,13 @@
         return null;
       }
       try {
-        const status = await api.getCardGameStatus({ checkLatest });
+        const status = await api.getCardGameStatus({ checkLatest, force });
         if (status) cardGameStatus = status;
         updateCardGameButtons();
         return status;
       } catch (error) {
         logSoft(error);
-        setInstallStatus(friendlyError(error, 'не удалось проверить обновление карточной игры'));
+        if (state.game === 'cards') setInstallStatus(friendlyError(error, 'Не удалось проверить обновление карточной игры'));
         return null;
       }
     }
@@ -522,12 +553,15 @@
       if (!api?.onGameStatus && !api?.onGameProgress) return;
 
       api?.onGameStatus?.((payload) => {
-        if (!payload || payload.gameId !== 'cards') return;
+        if (!payload || payload.gameId !== 'cards' || state.game !== 'cards') return;
         const labels = {
-          checking: 'проверяем карточную игру…',
+          checking: 'проверяем сборку…',
+          verifying: 'проверяем файлы…',
+          paused: 'загрузка приостановлена',
           downloading: 'скачиваем карточную игру…',
           extracting: 'распаковываем карточную игру…',
           ready: 'карточная игра готова',
+          idle: 'ожидание',
           launching: 'запускаем карточную игру…',
           error: `ошибка: ${payload.error || 'не удалось скачать/запустить'}`,
         };
@@ -547,20 +581,21 @@
           setProgressVisible(false);
         }
 
-        if (payload.state === 'downloading' || payload.state === 'extracting' || payload.state === 'checking') {
-          if (btnInstallGame) btnInstallGame.disabled = true;
-          if (btnPlay) btnPlay.disabled = true;
-        } else {
-          if (btnInstallGame) btnInstallGame.disabled = false;
-          if (btnPlay) btnPlay.disabled = false;
+        const busy = ['checking', 'downloading', 'extracting', 'verifying', 'paused'].includes(payload.state);
+        cardGameStatus.busy = busy;
+        cardGameStatus.state = payload.state;
+        renderCardDistribution();
+        for (const button of [btnInstallGame, btnPlay]) {
+          button.toggleAttribute('data-game-busy', busy);
+          button.disabled = busy || button.hasAttribute('aria-busy');
         }
       });
 
       api?.onGameProgress?.((payload) => {
-        if (!payload || payload.gameId !== 'cards') return;
+        if (!payload || payload.gameId !== 'cards' || state.game !== 'cards') return;
         const percent = Math.max(0, Math.min(100, Math.round(Number(payload.percent || 0))));
         setGameProgress(percent, 'Скачивание карточной игры');
-        setInstallStatus(`скачиваем карточную игру ${percent}%`);
+        setInstallStatus(transferSummary(payload));
       });
     }
 
@@ -580,7 +615,7 @@
         return 'В GitHub Release нет правильного ZIP. Нужен архив собранной игры, где index.html лежит прямо в корне ZIP, а не внутри лишней папки.';
       }
       if (isNetworkError(error)) {
-        return 'Нет стабильного соединения с Supabase. Запрос был сброшен/остановлен. Это не ошибка SQL/RLS. Проверь VPN/прокси, антивирус/фаервол, интернет и доступ к supabase.co.';
+        return 'Нет стабильного соединения с Supabase. Запрос был сброшен/остановлен. Это не ошибка SQL/RLS. Проверь VPN/прокси, антивирус/фаервол, интернет и доступ к выбранному серверу.';
       }
       return message || fallback || 'Неизвестная ошибка';
     }
@@ -599,33 +634,52 @@
     }, true);
 
     function getDisplayName() {
-      return state.profile.nick || state.profile.email || 'User';
+      return state.profile.nick || state.profile.email || 'Гость';
     }
 
+    let gameCheck = 0;
     function applyGame() {
+      const check = ++gameCheck;
       const isNovel = state.game === 'novel';
-      btnNovel?.classList.toggle('active', isNovel);
-      btnCards?.classList.toggle('active', !isNovel);
-      if (hero) hero.style.backgroundImage = isNovel ? "url('./assets/novel.jpg')" : "url('./assets/cards.jpg')";
-      if (gameTitle) gameTitle.textContent = isNovel ? 'Новела' : 'Карточная игра';
+      $('#cardDistribution').hidden = isNovel;
+      const inLibrary = !$('#launcherGame').hidden;
+      btnNovel.classList.toggle('active', inLibrary && isNovel);
+      btnCards.classList.toggle('active', inLibrary && !isNovel);
+      for (const button of [btnNovel, btnCards]) {
+        if (button.classList.contains('active')) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      }
+      if (hero.dataset.game !== state.game) {
+        hero.dataset.game = state.game;
+        animateEntry($('.hero-copy'));
+      }
+      if (gameTitle) gameTitle.textContent = isNovel ? 'Новелла' : 'Fraktum TCG';
       if (infoText) {
         infoText.textContent = isNovel
-          ? 'Информация об игре: ветвящийся сюжет, выборы и концовки.'
-          : 'Скачай карточную игру из GitHub Release и запускай её прямо в лаунчере.';
+          ? 'Ветвящийся сюжет, выборы и разные концовки.'
+          : 'Коллекционная карточная игра Fraktum Studio. Собирайте колоды, изучайте карты и участвуйте в боях.';
       }
 
       setProgressVisible(false);
       setSaveControlsVisible(isNovel);
 
       if (isNovel) {
+        btnPlay.removeAttribute('data-status-check');
+        for (const button of [btnInstallGame, btnPlay]) {
+          button.removeAttribute('data-game-busy');
+          button.disabled = button.hasAttribute('aria-busy');
+        }
         if (btnInstallGame) btnInstallGame.textContent = 'Скачать новеллу';
-        if (btnPlay) btnPlay.textContent = 'играть';
-        setInstallStatus('Новелла скачивается из Supabase builds.');
+        if (!btnPlay.hasAttribute('aria-busy')) btnPlay.textContent = 'Играть';
+        setInstallStatus('Загрузите новеллу, чтобы играть.');
       } else {
         if (btnInstallGame) btnInstallGame.textContent = 'Проверить карточную игру';
-        if (btnPlay) btnPlay.textContent = 'проверка…';
+        if (!btnPlay.hasAttribute('aria-busy')) btnPlay.textContent = 'Проверяем…';
         setInstallStatus('проверяем установленную версию карточной игры…');
-        refreshCardGameStatus({ checkLatest: true });
+        btnPlay.setAttribute('data-status-check', '');
+        void refreshCardGameStatus({ checkLatest: true }).finally(() => {
+          if (gameCheck === check) btnPlay.removeAttribute('data-status-check');
+        });
       }
     }
 
@@ -701,26 +755,29 @@
 
     function renderFriends() {
       if (!friendsList) return;
-      friendsList.innerHTML = '';
+      const focusedFriend = friendsList.contains(document.activeElement) ? document.activeElement.dataset.uid : null;
+      friendsList.replaceChildren();
 
       if (!state.friends.length) {
         const empty = document.createElement('div');
         empty.className = 'muted';
         empty.textContent = 'Друзей пока нет.';
         friendsList.appendChild(empty);
+        if (focusedFriend) focusIfVisible(friendSearch);
         renderFriendDots();
         return;
       }
 
       state.friends.forEach(f => {
-        const row = document.createElement('div');
+        const row = document.createElement('button');
+        row.type = 'button';
         row.className = 'friend-item';
         row.dataset.uid = f.id;
 
-        const left = document.createElement('div');
+        const left = document.createElement('span');
         left.className = 'friend-left';
 
-        const ava = document.createElement('div');
+        const ava = document.createElement('span');
         ava.className = 'friend-ava';
         if (f.avatar_url) {
           ava.innerHTML = `<img src="${escapeHTML(f.avatar_url)}" alt="" style="width:100%;height:100%;object-fit:cover">`;
@@ -746,17 +803,23 @@
         row.addEventListener('contextmenu', (e) => {
           e.preventDefault();
           state.ctxFriendId = f.id;
-          if (friendMenu) {
-            friendMenu.style.left = `${e.clientX}px`;
-            friendMenu.style.top = `${e.clientY}px`;
-            friendMenu.style.display = 'block';
-          }
+          friendMenuReturn = row;
+          if (!friendMenu.matches(':popover-open')) friendMenu.showPopover();
+          const anchor = row.getBoundingClientRect();
+          friendMenu.style.left = `${Math.max(4, Math.min(e.clientX || anchor.left, innerWidth - friendMenu.offsetWidth - 4))}px`;
+          friendMenu.style.top = `${Math.max(4, Math.min(e.clientY || anchor.bottom, innerHeight - friendMenu.offsetHeight - 4))}px`;
+          openFriendProfileBtn.focus({ preventScroll: true });
         });
         row.addEventListener('click', () => openFriendProfile(f.id));
         friendsList.appendChild(row);
       });
 
+      if (focusedFriend) focusIfVisible(friendRow(focusedFriend) || friendSearch);
       renderFriendDots();
+    }
+
+    function friendRow(id) {
+      return [...friendsList.children].find(button => button.dataset.uid === id);
     }
 
     async function loadFriends() {
@@ -778,8 +841,11 @@
       if (commentsList) commentsList.textContent = 'Комментов пока нет.';
     }
 
-    function hideFriendMenu() {
-      if (friendMenu) friendMenu.style.display = 'none';
+    let friendMenuReturn;
+    function hideFriendMenu(restore = false) {
+      if (friendMenu.matches(':popover-open')) friendMenu.hidePopover();
+      if (restore && friendMenuReturn) focusIfVisible(friendRow(friendMenuReturn.dataset.uid) || friendSearch);
+      friendMenuReturn = null;
       state.ctxFriendId = null;
     }
 
@@ -811,15 +877,15 @@
     async function sendFriendComment() {
       const txt = (friendCommentText?.value || '').trim();
       if (!txt) return;
-      if (!currentFriendId) { alert('Игрок не выбран'); return; }
+      if (!currentFriendId) { notify('Игрок не выбран', true); return; }
       try {
-        if (!sbOk() || !window.sb.addComment) { alert('Нет соединения с Supabase'); return; }
+        if (!sbOk() || !window.sb.addComment) { notify('Нет соединения с Supabase'); return; }
         await window.sb.addComment(currentFriendId, txt);
         friendCommentText.value = '';
         await loadFriendComments(currentFriendId);
       } catch (e) {
         logSoft(e);
-        alert(friendlyError(e, 'Не удалось отправить комментарий'));
+        notify(friendlyError(e, 'Не удалось отправить комментарий'), true);
       }
     }
 
@@ -861,6 +927,7 @@
         currentFriendId = uid;
         if (sbOk() && window.sb.getProfileById) {
           const p = await window.sb.getProfileById(uid);
+          if (currentFriendId !== uid || !modal.open) return;
           if (fNick) fNick.textContent = p?.display_name || 'Игрок';
           const online = !!(p?.last_seen && (Date.now() - new Date(p.last_seen).getTime() < 120000));
           if (fStatus) fStatus.textContent = online ? 'в сети' : 'оффлайн';
@@ -878,14 +945,14 @@
         } else {
           renderFriendCommentsList([]);
         }
-        friendModal?.classList.add('show');
+        if (modal.open && currentFriendId === uid) openDialog(friendModal);
       } catch (e) {
         logSoft(e);
       }
     }
 
     async function chooseExe() {
-      alert('Выбор EXE убран. Новелла и карточная игра будут запускаться через лаунчерные загрузчики.');
+      notify('Выбор EXE убран. Новелла и карточная игра будут запускаться через лаунчерные загрузчики.');
     }
 
     async function installCurrentGame() {
@@ -893,25 +960,14 @@
         const api = launcher();
 
         if (state.game === 'cards') {
-          if (!api?.installCardGame) { alert('Лаунчер API карточной игры недоступен'); return; }
-          const status = await refreshCardGameStatus({ checkLatest: true });
-          const force = Boolean(status?.installed);
-          setBusy(btnInstallGame, true, status?.updateAvailable ? 'обновляем…' : 'скачиваем…');
-          setGameProgress(0, status?.updateAvailable ? 'Обновление карточной игры' : 'Скачивание карточной игры');
-          setInstallStatus(status?.updateAvailable ? 'обновляем карточную игру…' : 'скачиваем карточную игру из GitHub Release…');
-          const res = await api.installCardGame({ force });
-          if (!res?.ok) throw new Error(res?.error || 'Не удалось скачать карточную игру');
-          cardGameStatus = { ...(cardGameStatus || {}), installed: true, version: res.version || cardGameStatus.version, updateAvailable: false };
-          setGameProgress(100, 'Готово');
-          hideGameProgressSoon();
-          setInstallStatus(`карточная игра готова${res.version ? ` • ${res.version}` : ''}`);
-          updateCardGameButtons();
+          if (cardGameStatus.installed && !cardGameStatus.updateAvailable) { await refreshCardGameStatus({ force: true }); return; }
+          await cardAction('install');
           return;
         }
 
         if (state.game === 'novel' && sbOk() && window.sb.getNovelSignedUrl && api?.downloadNovel) {
           const uid = await window.sb.getUserId?.();
-          if (!uid) { alert('Войдите, чтобы скачать новеллу'); return; }
+          if (!uid) { notify('Войдите, чтобы скачать новеллу', true); return; }
           setBusy(btnInstallGame, true, 'скачиваем…');
           setInstallStatus('скачиваем новеллу из Supabase builds…');
           const relPath = `novel/${state.novel.version}/FraktumNovel-win.zip`;
@@ -925,10 +981,10 @@
           return;
         }
 
-        alert('Для этой игры загрузка пока не настроена.');
+        notify('Для этой игры загрузка пока не настроена.');
       } catch (e) {
         logSoft(e);
-        alert(friendlyError(e, 'Не удалось скачать игру.'));
+        notify(friendlyError(e, 'Не удалось скачать игру.'), true);
       } finally {
         setBusy(btnInstallGame, false);
         applyGame();
@@ -940,18 +996,9 @@
         const api = launcher();
 
         if (state.game === 'cards') {
-          if (!api?.runGame) { alert('Лаунчер API карточной игры недоступен'); return; }
-          const status = await refreshCardGameStatus({ checkLatest: true });
-
-          if (!status?.installed || status?.updateAvailable) {
-            setBusy(btnPlay, true, status?.updateAvailable ? 'обновляем…' : 'скачиваем…');
-            setGameProgress(0, status?.updateAvailable ? 'Обновление карточной игры' : 'Скачивание карточной игры');
-            const install = await api.installCardGame?.({ force: Boolean(status?.installed) });
-            if (!install?.ok) throw new Error(install?.error || 'Не удалось скачать/обновить карточную игру');
-            cardGameStatus = { ...(cardGameStatus || {}), installed: true, version: install.version || status?.latestVersion || status?.version, updateAvailable: false };
-            setGameProgress(100, 'Готово');
-            hideGameProgressSoon();
-            updateCardGameButtons();
+          if (!api?.runGame) { notify('Лаунчер API карточной игры недоступен'); return; }
+          if (!cardGameStatus.installed || cardGameStatus.updateAvailable) {
+            await cardAction('install');
             return;
           }
 
@@ -967,14 +1014,14 @@
             await api.runGame({ gameId: 'novel' });
             return;
           }
-          alert('Запуск новеллы через EXE временно убран из интерфейса. Сначала настраиваем карточную игру.');
+          notify('Запуск новеллы через EXE временно убран из интерфейса. Сначала настраиваем карточную игру.');
           return;
         }
 
-        alert('Неизвестная игра');
+        notify('Неизвестная игра');
       } catch (e) {
         logSoft(e);
-        alert(friendlyError(e, 'Не удалось запустить игру.'));
+        notify(friendlyError(e, 'Не удалось запустить игру.'), true);
       } finally {
         setBusy(btnPlay, false);
         applyGame();
@@ -988,6 +1035,12 @@
       tabProfileBtn?.classList.toggle('active', id === 'profile');
       tabLoginBtn?.classList.toggle('active', id === 'login');
       tabInboxBtn?.classList.toggle('active', id === 'inbox');
+      $('#tabSettings')?.classList.toggle('hidden', id !== 'settings');
+      $('#tabSettingsBtn')?.classList.toggle('active', id === 'settings');
+      document.querySelectorAll('#modal .tab[aria-pressed]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.classList.contains('active')));
+      });
+      animateEntry($('#tab' + id[0].toUpperCase() + id.slice(1)));
       if (id === 'inbox') refreshInbox();
     }
 
@@ -1086,13 +1139,175 @@
     on(btnPlay, 'click', playCurrentGame);
     on(btnInstallGame, 'click', installCurrentGame);
 
-    on(userChip, 'click', () => modal?.classList.add('show'));
-    on($('.backdrop', modal), 'click', () => modal?.classList.remove('show'));
-    on(accClose, 'click', () => modal?.classList.remove('show'));
+    on(userChip, 'click', () => openDialog(modal));
+    on(accClose, 'click', () => modal.close());
 
     on(tabProfileBtn, 'click', () => showTab('profile'));
     on(tabLoginBtn, 'click', () => showTab('login'));
     on(tabInboxBtn, 'click', () => showTab('inbox'));
+    on($('#tabSettingsBtn'), 'click', () => showTab('settings'));
+    const uiUpdate = $('#betaUpdateDialog');
+    let updateStatus;
+    let shownRelease;
+    let historyKey;
+
+    function displayBytes(bytes) {
+      return Number.isFinite(bytes) && bytes > 0 ? new Intl.NumberFormat('ru', { maximumFractionDigits: 1 }).format(bytes / 1048576) + ' МиБ' : '—';
+    }
+
+    function displayDate(value) {
+      return value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleDateString('ru-RU') : '—';
+    }
+
+    function transferSummary(status) {
+      const rate = status.bytesPerSecond;
+      const eta = rate > 0 && status.total > status.transferred ? Math.ceil((status.total - status.transferred) / rate) : null;
+      return [`${Math.round(status.percent || 0)}%`, status.total && `${displayBytes(status.transferred)} из ${displayBytes(status.total)}`,
+        rate > 0 && `${displayBytes(rate)}/с`, eta && `ещё ~${eta} с`].filter(Boolean).join(' · ');
+    }
+
+    function renderCardDistribution() {
+      $('#cardDistribution').hidden = state.game !== 'cards';
+      if (state.game !== 'cards') return;
+      const status = cardGameStatus;
+      $('#cardVersions').textContent = `Установлено ${status.version || '—'} · Доступно ${status.latestVersion || '—'} · ${displayDate(status.latestPublishedAt)} · ${displayBytes(status.latestSize)}`;
+      $('#cardFolder').textContent = status.root || '';
+      for (const button of document.querySelectorAll('[data-card-action]')) {
+        const action = button.dataset.cardAction;
+        if (action === 'cancel') button.hidden = !['downloading','paused','extracting'].includes(status.state);
+        else if (action === 'pause' || action === 'resume') button.hidden = status.state !== (action === 'pause' ? 'downloading' : 'paused');
+        else button.disabled = Boolean(status.busy || (action === 'rollback' && !status.canRollback) ||
+          (['verify','remove'].includes(action) && !status.installed) || (action === 'repair' && !status.latestVersion));
+      }
+      const history = status.releases || [];
+      const next = JSON.stringify(history);
+      if (next === historyKey) return;
+      historyKey = next;
+      $('#cardReleaseHistory').replaceChildren(...history.map(release => {
+        const card = document.createElement('article');
+        card.className = 'distribution-release';
+        const title = document.createElement('h3');
+        title.textContent = `${release.title || 'Fraktum TCG'} · ${release.version}`;
+        const details = document.createElement('p');
+        details.textContent = `${displayDate(release.publishedAt)} · ${displayBytes(release.size)}`;
+        card.append(title, details);
+        for (const [key, caption] of Object.entries({ features:'Новое', fixes:'Исправления', balance:'Баланс', cards:'Карты', visuals:'Визуал', technical:'Технические изменения' })) {
+          if (!release.notes?.[key]?.length) continue;
+          const name = document.createElement('strong');
+          name.textContent = caption;
+          const items = document.createElement('ul');
+          for (const text of release.notes[key]) {
+            const item = document.createElement('li');
+            item.textContent = text;
+            items.append(item);
+          }
+          card.append(name, items);
+        }
+        return card;
+      }));
+      if (!history.length) $('#cardReleaseHistory').textContent = 'Публичные выпуски пока недоступны.';
+    }
+
+    async function cardAction(action) {
+      const transport = ['cancel','pause','resume'].includes(action);
+      if (cardGameStatus.busy && !transport) return;
+      if (action === 'install') { cardGameStatus.busy = true; renderCardDistribution(); }
+      try {
+        const result = await window.launcher.cardGameAction(action);
+        if (!result?.ok && !result?.canceled) throw new Error(result?.error || 'Операция с игрой не завершилась');
+        if (action === 'verify' && result?.ok) notify('Файлы игры проверены');
+      } catch (error) {
+        notify(friendlyError(error, 'Не удалось выполнить действие'), true);
+      } finally { if (!transport) await refreshCardGameStatus({ checkLatest: false }); }
+    }
+    for (const control of document.querySelectorAll('[data-card-action]')) on(control, 'click', () => void cardAction(control.dataset.cardAction));
+
+    function openUpdateDialog() {
+      if (!updateStatus?.version || uiUpdate.open || document.querySelector('dialog[open]')) return;
+      uiUpdate.showModal();
+      shownRelease = updateStatus.version;
+    }
+
+    function renderBetaUpdate(status) {
+      if (!status) return;
+      if (status.state === 'checking' && updateStatus?.version) status = { ...updateStatus, ...status };
+      updateStatus = status;
+      $('#publicBetaUpdates').classList.remove('hidden');
+      $('#btnCheckBetaUpdate').disabled = ['disabled', 'checking', 'downloading', 'installing'].includes(status.state);
+      const messages = {
+        disabled: 'Канал обновлений отключён в приёмочной сборке.',
+        checking: 'Проверяем обновления…',
+        none: 'Установлена актуальная версия.',
+        available: `Доступна версия ${status.version}.`,
+        deferred: `Версия ${status.version} доступна для установки позже.`,
+        downloading: transferSummary(status),
+        downloaded: `Версия ${status.version} готова к установке.`,
+        installing: 'Перезапускаем лаунчер…',
+        error: 'Обновление не удалось. Проверьте сеть и повторите проверку.',
+      };
+      $('#publicBetaUpdateStatus').textContent = [status.currentVersion && `Установлено ${status.currentVersion}`,
+        status.version && `В канале ${status.version}`, messages[status.state]].filter(Boolean).join(' · ');
+      const actionable = ['available','deferred','downloaded','downloading','installing'].includes(status.state) || (status.state === 'error' && status.version);
+      $('#betaUpdateIndicator').hidden = !actionable;
+      $('#betaUpdateTitle').textContent = status.title || 'Обновление лаунчера';
+      $('#betaUpdateMeta').textContent = [status.version, displayDate(status.releasedAt), displayBytes(status.size)].join(' · ');
+      $('#betaUpdateNotes').textContent = status.notes || 'Описание обновления пока недоступно.';
+      $('#betaUpdateProgress').textContent = messages[status.state] || '';
+      $('#betaUpdateBar').hidden = status.state !== 'downloading';
+      $('#betaUpdateBar').value = status.percent || 0;
+      $('#betaUpdateNow').textContent = status.state === 'downloaded' ? 'Установить и перезапустить' :
+        status.state === 'error' ? 'Повторить проверку' : 'Обновить сейчас';
+      $('#betaUpdateNow').disabled = ['downloading','checking','installing','none'].includes(status.state);
+      if (status.state === 'available' && shownRelease !== status.version) openUpdateDialog();
+    }
+    window.launcher.onUpdateStatus(renderBetaUpdate);
+    void window.launcher.betaUpdateStatus().then(renderBetaUpdate).catch(() => {});
+    document.addEventListener('close', () => {
+      if (updateStatus?.state === 'available' && updateStatus.version !== shownRelease) openUpdateDialog();
+    }, true);
+    on($('#betaUpdateIndicator'), 'click', openUpdateDialog);
+    on($('#btnCheckBetaUpdate'), 'click', () => void window.launcher.checkForUpdates().then(() => {
+      if (updateStatus?.state === 'available' || updateStatus?.state === 'downloaded') {
+        modal.close(); openUpdateDialog();
+      }
+    }));
+    on($('#betaUpdateLater'), 'click', () => { uiUpdate.close(); void window.launcher.betaUpdateAction('defer'); });
+    uiUpdate.addEventListener('cancel', () => void window.launcher.betaUpdateAction('defer'));
+    on($('#betaUpdateNow'), 'click', () => {
+      if (updateStatus?.state === 'error') { void window.launcher.checkForUpdates(); return; }
+      void window.launcher.betaUpdateAction(updateStatus?.state === 'downloaded' ? 'install' : 'download');
+    });
+
+    on($('#btnDiagnoseServers'), 'click', async () => {
+      const button = $('#btnDiagnoseServers');
+      const status = $('#serverDiagnostics');
+      setBusy(button, true);
+      status.textContent = 'Проверяем подключение…';
+      try {
+        const { backend, checks, turn } = await window.launcher.diagnoseServers();
+        const title = document.createElement('p');
+        title.textContent = `Сервер авторизации: ${backend === 'tatnet' ? 'TatNet' : 'Supabase (legacy)'}`;
+        const results = document.createElement('ul');
+        for (const check of checks) {
+          const item = document.createElement('li');
+          const detail = check.detail || `HTTP ${check.status} · ${check.ms} мс`;
+          const expectation = check.ok && check.status === 401 ? ' (ожидается без входа)' : '';
+          item.textContent = `${check.name} · ${check.url} · ${check.ok ? 'Доступен' : 'Проверка не прошла'} · ${detail}${expectation}`;
+          results.append(item);
+        }
+        status.replaceChildren(title, results);
+        if (turn) {
+          const note = document.createElement('p');
+          note.textContent = `${turn} · Проверяется в звонке после входа.`;
+          status.append(note);
+        }
+      } catch {
+        status.textContent = 'Не удалось запустить диагностику. Проверьте конфигурацию лаунчера.';
+      } finally {
+        setBusy(button, false);
+      }
+    });
+
 
     on(btnEdit, 'click', () => editor?.classList.toggle('hidden'));
     on(avatarFile, 'change', async (e) => {
@@ -1116,7 +1331,7 @@
         }
       } catch (e) {
         logSoft(e);
-        alert(friendlyError(e, 'Не удалось загрузить аватар'));
+        notify(friendlyError(e, 'Не удалось загрузить аватар'), true);
       }
     });
 
@@ -1135,25 +1350,25 @@
       state.comments = [];
       resetLocalProfileToGuest();
       save();
-      alert('Вы вышли');
+      notify('Вы вышли');
     });
 
     on(btnFind, 'click', async () => {
       const q = (friendSearch?.value || '').trim();
       if (!q) return;
-      if (!sbOk()) { alert('Supabase недоступен'); return; }
+      if (!sbOk()) { notify('Supabase недоступен'); return; }
       try {
         const res = await window.sb.searchUsersByNick(q);
-        if (!res?.length) { alert('Пользователь не найден'); return; }
+        if (!res?.length) { notify('Пользователь не найден', true); return; }
         const r = await window.sb.sendFriendRequest(res[0].id);
         if (r?.ok) {
-          alert(r.duplicate ? 'Заявка уже существует' : 'Заявка отправлена');
+          notify(r.duplicate ? 'Заявка уже существует' : 'Заявка отправлена');
           friendSearch.value = '';
           showTab('inbox');
-        } else alert('Не удалось отправить');
+        } else notify('Не удалось отправить');
       } catch (e) {
         logSoft(e);
-        alert('Ошибка отправки');
+        notify('Ошибка отправки');
       }
     });
 
@@ -1168,27 +1383,30 @@
 
     on(btnSendCode, 'click', async () => {
       const email = (loginEmail?.value || '').trim();
-      if (!email) { alert('Введи email'); return; }
-      if (!sbOk() || !window.sb.sendMagicLink) { alert('Supabase-бридж недоступен'); return; }
+      if (!email) { invalidField(loginEmail, 'Введите адрес электронной почты'); return; }
+      if (!sbOk() || !window.sb.sendMagicLink) { notify('Supabase-бридж недоступен'); return; }
 
       const left = secondsLeft(state.otpNextAllowedAt);
       if (left > 0) {
-        alert(`Подожди ${left} сек. перед повторной отправкой кода.`);
+        notify(`Подожди ${left} сек. перед повторной отправкой кода.`);
         return;
       }
 
       lockOtpFor(15);
+      btnSendCode.setAttribute('aria-busy', 'true');
+      refreshOtpButton();
       try {
         await window.sb.sendMagicLink(email);
-        alert('Код отправлен. Проверь почту.');
+        notify('Код отправлен. Проверь почту.');
       } catch (e) {
         logSoft(e);
         const msg = friendlyError(e, 'Не удалось отправить код');
         const wait = String(e?.message || '').match(/after\s+(\d+)\s+seconds/i)?.[1];
         if (wait) lockOtpFor(Number(wait));
         else if (isNetworkError(e)) lockOtpFor(5);
-        alert(msg);
+        notify(msg, true);
       } finally {
+        btnSendCode.removeAttribute('aria-busy');
         refreshOtpButton();
       }
     });
@@ -1196,14 +1414,18 @@
     on(btnLogin, 'click', async () => {
       const email = (loginEmail?.value || '').trim();
       const code = (loginCode?.value || '').trim();
-      if (!email || !code) { alert('Введи email и код'); return; }
-      if (!sbOk() || !window.sb.verifyOtp) { alert('Supabase-бридж недоступен'); return; }
+      if (!email || !code) { invalidField(email ? loginCode : loginEmail, email ? 'Введите код из письма' : 'Введите адрес электронной почты'); return; }
+      if (!sbOk() || !window.sb.verifyOtp) { notify('Supabase-бридж недоступен'); return; }
+      if (btnLogin.disabled) return;
+      setBusy(btnLogin, true, 'Входим…');
       try {
         await window.sb.verifyOtp(email, code);
       } catch (e) {
         logSoft(e);
-        alert(friendlyError(e, 'Код не подошёл'));
+        invalidField(loginCode, friendlyError(e, 'Код не подошёл'));
         return;
+      } finally {
+        setBusy(btnLogin, false);
       }
 
       state.selfId = await window.sb.getUserId?.() || null;
@@ -1224,12 +1446,18 @@
       await loadMyComments();
       await loadFriends();
       showTab('profile');
-      modal?.classList.remove('show');
+      if (modal.open) modal.close();
     });
 
+    on(saveFile, 'change', () => {
+      const file = saveFile.files?.[0];
+      const name = $('#saveFileName');
+      name.textContent = file?.name || 'Архив не выбран';
+      name.title = file?.name || '';
+    });
     on(btnUpload, 'click', async () => {
       const f = saveFile?.files?.[0];
-      if (!f) { alert('Выбери .zip'); return; }
+      if (!f) { notify('Выберите архив .zip', true); return; }
       const reader = new FileReader();
       reader.onload = () => {
         state.saves[slot.value] = { name: f.name, size: f.size, dataURL: reader.result };
@@ -1240,7 +1468,7 @@
 
     on(btnDownload, 'click', () => {
       const s = state.saves[slot.value];
-      if (!s) { alert('Пусто'); return; }
+      if (!s) { notify('Пусто'); return; }
       const a = document.createElement('a');
       a.href = s.dataURL;
       a.download = s.name;
@@ -1255,29 +1483,28 @@
       try {
         if (acc) await window.sb.respondFriendRequest(acc.dataset.acc, true);
         if (rej) await window.sb.respondFriendRequest(rej.dataset.rej, false);
-        alert('Готово');
+        notify('Готово');
         await Promise.all([refreshInbox(), loadFriends()]);
       } catch (err) {
         console.error(err);
-        alert('Ошибка обработки заявки');
+        notify('Ошибка обработки заявки');
       }
     });
 
     on(document, 'click', () => hideFriendMenu());
     on(friendMenu, 'click', (e) => e.stopPropagation());
     on(openFriendProfileBtn, 'click', () => {
-      if (state.ctxFriendId) openFriendProfile(state.ctxFriendId);
-      hideFriendMenu();
+      const id = state.ctxFriendId;
+      hideFriendMenu(true);
+      if (id) openFriendProfile(id);
     });
-    on($('.backdrop', friendModal), 'click', () => friendModal?.classList.remove('show'));
-    on(closeFriend, 'click', () => friendModal?.classList.remove('show'));
+    on(closeFriend, 'click', () => friendModal.close());
     on(friendCommentSend, 'click', sendFriendComment);
 
     on(document, 'keydown', (e) => {
-      if (e.key === 'Escape') {
-        friendModal?.classList.remove('show');
-        modal?.classList.remove('show');
-        hideFriendMenu();
+      if (e.key === 'Escape' && friendMenu.matches(':popover-open')) {
+        e.preventDefault();
+        hideFriendMenu(true);
       }
     });
   })();

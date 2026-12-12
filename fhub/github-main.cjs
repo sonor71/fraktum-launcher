@@ -10,7 +10,7 @@ const live = new Set(['liveList','liveCreate','liveJoin','liveLeave','liveEnd','
   'liveOpen','liveAdd','liveMove','liveRemove','livePoll','liveAppend','liveHistory','liveSnapshot','liveSnapshotRead',
   'liveDiff','livePatch','livePublish']);
 const runtimeReads=new Set(['liveIntelligenceApply','liveRuntimeTree','liveRuntimeBlobs','liveRuntimeState','liveRuntimeDraft','liveRuntimeSnapshots']);
-const remote = new Set(['account','installations','discover','linked','bind','repo','setPrimary','unbind','head','tree','search','file',
+const remote = new Set(['account','installations','discover','linked','bind','teamSettings','teamUnbind','repo','setPrimary','unbind','head','tree','search','file',
   'branches','history','commit','compare','pulls','pull','sync','taskLinks','relatedTasks','linkTask','unlinkTask','journal','createBranch','createPull']);
 const repositoryId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -87,14 +87,20 @@ function makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, file
   }
 
   async function call(session, key, input) {
-    const saved = await authorize(session, key);
+    const ownAccount = ['account','installations','discover','bind','disconnect'].includes(input.op);
+    const mixed = ['linked','journal','taskLinks'].includes(input.op);
+    if (!ownAccount && !mixed) {
+      try { return await invoke(session, input); }
+      catch (error) { if (error.status !== 428) throw error; }
+    }
+    const saved = mixed ? await authorize(session, key).catch(() => null) : await authorize(session, key);
     if (!saved) {
+      if (mixed) return invoke(session, input);
       if (input.op === 'account') return { connected: false, persistent: secure() };
-      throw Object.assign(new Error('Подключите GitHub-аккаунт'), { status: 401 });
+      throw Object.assign(new Error('Подключите личный GitHub-аккаунт'), { status: 428 });
     }
     try { return await invoke(session, { ...input, token: saved.token, receipt: saved.receipt }); }
     catch (error) {
-      // A GitHub revocation also appears as 401; never add a retry to remote mutations.
       if (error.status === 401) await forget(key);
       throw error;
     }
@@ -104,6 +110,9 @@ function makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, file
     const { project, repository, op, ref } = input;
     if (!repositoryId.test(repository)) throw new Error('Репозиторий не выбран');
     const repo = await call(session, key, { op: 'repo', project, repository });
+    if (repo.team && repo.private && ['localClone','localUpdate'].includes(op) && !await authorize(session, key)) {
+      throw new Error('Для локального Git приватного репозитория подключите личный GitHub-аккаунт');
+    }
     let paths = {};
     try { paths = JSON.parse(await fs.readFile(statePath(key, 'paths.json'), 'utf8')); } catch { /* First local opening. */ }
     if (op === 'localPath') return paths[repo.id] || '';

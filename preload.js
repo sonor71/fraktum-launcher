@@ -8,7 +8,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 let createClientMaybe = null;
 let supabase = null;
 
-const { SUPABASE_URL, SUPABASE_ANON_KEY } = require('./fhub/launcher-auth.cjs');
+const { resolveLauncherAuth } = require('./fhub/launcher-auth.cjs');
+const { backend, url: SUPABASE_URL, key: SUPABASE_PUBLIC_KEY } = resolveLauncherAuth();
 
 function getSupabaseProjectRef() {
   try {
@@ -77,7 +78,7 @@ function persistLauncherSessionForGame(session) {
 
 // This preload is also used for the downloaded card game window.
 // Persist the launcher Supabase session before the game bundle starts.
-persistLauncherSessionForGame(readLauncherSessionFromLocation());
+if (backend === 'legacy') persistLauncherSessionForGame(readLauncherSessionFromLocation());
 
 try {
   ({ createClient: createClientMaybe } = require('@supabase/supabase-js'));
@@ -129,7 +130,7 @@ function normalizeSupabaseError(error) {
   const networkLike = /failed to fetch|fetch failed|networkerror|network error|load failed|err_connection_reset|err_http2_ping_failed|http2_ping_failed|ping_failed|err_internet_disconnected|err_name_not_resolved|econnreset|etimedout|timeout|aborterror|aborted a request|user aborted/i.test(raw + ' ' + code);
 
   if (networkLike) {
-    const e = new Error('Нет соединения с Supabase. Это не ошибка SQL/RLS: соединение сбрасывается до ответа сервера. Проверь интернет, VPN/прокси, антивирус/фаервол и доступ к supabase.co.');
+    const e = new Error('Нет соединения с Supabase. Это не ошибка SQL/RLS: соединение сбрасывается до ответа сервера. Проверь интернет, VPN/прокси, антивирус/фаервол и доступ к выбранному серверу.');
     e.code = 'SUPABASE_NETWORK_ERROR';
     e.cause = error;
     return e;
@@ -196,7 +197,7 @@ async function ensureClient() {
   let storage;
   try { storage = globalThis.localStorage; } catch (_e) { storage = undefined; }
 
-  supabase = createClientMaybe(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  supabase = createClientMaybe(SUPABASE_URL, SUPABASE_PUBLIC_KEY, {
     auth: {
       persistSession: true,
       autoRefreshToken: true,
@@ -806,13 +807,13 @@ async function getRecentPlaytimes(limit = 10) {
 
 async function health() {
   try {
-    await timeoutFetch(`${SUPABASE_URL}/auth/v1/health`, {
+    const response = await timeoutFetch(`${SUPABASE_URL}/auth/v1/health`, {
       method: 'GET',
       headers: {
-        apikey: SUPABASE_ANON_KEY,
+        apikey: SUPABASE_PUBLIC_KEY,
       },
     });
-    return { ok: true };
+    return { ok: response.ok, status: response.status };
   } catch (error) {
     return { ok: false, error: normalizeSupabaseError(error).message };
   }
@@ -829,14 +830,14 @@ async function getNovelSignedUrl(path) {
 }
 
 const launcherApi = Object.freeze({
+  diagnoseServers: () => ipcRenderer.invoke('launcher:diagnose-servers'),
   selectExe: () => ipcRenderer.invoke('select-exe'),
   getExe: () => ipcRenderer.invoke('get-exe'),
   runGame: (payload) => ipcRenderer.invoke('run-game', payload),
   getAuthSession: getSession,
   getLauncherHandoffSession: () => Promise.resolve(normalizeHandoffSession(window.__FRAKTUM_LAUNCHER_AUTH__ || null)),
   getCardGameStatus: (payload) => ipcRenderer.invoke('card-game:status', payload),
-  installCardGame: (payload) => ipcRenderer.invoke('card-game:install', payload),
-  openCardGame: (payload) => ipcRenderer.invoke('card-game:open', payload),
+  cardGameAction: (action) => ipcRenderer.invoke('card-game:action', action),
   saveUpload: (payload) => ipcRenderer.invoke('save-upload', payload),
   saveDownload: (payload) => ipcRenderer.invoke('save-download', payload),
   downloadNovel: (payload) => ipcRenderer.invoke('download-novel', payload),
@@ -846,6 +847,8 @@ const launcherApi = Object.freeze({
   getLauncherConfig: () => ipcRenderer.invoke('launcher-config'),
   getLauncherConfigPath: () => ipcRenderer.invoke('launcher-config-path'),
   getUserDataPath: () => ipcRenderer.invoke('user-data-path'),
+  betaUpdateStatus: () => ipcRenderer.invoke('update:beta-status'),
+  betaUpdateAction: (action) => ipcRenderer.invoke('update:beta-action', action),
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   quitAndInstallUpdate: () => ipcRenderer.invoke('update:quitAndInstall'),
   onUpdateStatus: (cb) => {

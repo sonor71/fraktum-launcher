@@ -3,6 +3,23 @@ import { CallMesh, screenModes, stopStream } from './comms-rtc.mjs';
 
 export const comms = (hub,op,args={}) => hub.command('comms',{...args,op});
 
+const preferencesKey = (account) => 'fraktum.fhub.calls.joinMic.' + account;
+export function callMicrophoneSetting(account) {
+  const input = field('', { type: 'checkbox' });
+  try { input.checked = localStorage.getItem(preferencesKey(account)) === 'on'; } catch { /* Start muted. */ }
+  input.addEventListener('change', () => {
+    try { localStorage.setItem(preferencesKey(account), input.checked ? 'on' : 'off'); }
+    catch {
+      input.checked = false;
+      input.disabled = true;
+      status.textContent = 'Настройка недоступна на этом устройстве.';
+    }
+  });
+  const status = el('span', { class: 'fh-muted', role: 'status' });
+  return stack(el('label', { class: 'fh-check' }, input, 'Включать микрофон при входе в звонок'), status);
+}
+
+
 export class CallController {
   constructor(hub) {
     this.hub=hub;
@@ -12,11 +29,13 @@ export class CallController {
     this.tiles=new Map();
     this.peers=[];
     this.states=new Map();
+    this.pendingControls=new Map();
+    this.controlErrors=new Map();
     this.volume=new Map();
     this.mode='1080p30';
     this.filters={noiseSuppression:true,echoCancellation:true,autoGainControl:true};
     this.root=el('div',{class:'fh-call-shell',hidden:true});
-    this.panel=el('section',{class:'fh-call-panel',hidden:true,'aria-label':'Звонок FHub'});
+    this.panel=el('section',{class:'fh-call-panel',hidden:true,tabIndex:-1,'aria-label':'Звонок FHub'});
     this.top=el('header',{class:'fh-call-bar fh-row'});
     this.grid=el('div',{class:'fh-call-grid'});
     this.actions=el('div',{class:'fh-call-actions fh-row'});
@@ -25,6 +44,7 @@ export class CallController {
     this.miniBar=el('div',{class:'fh-row'});
     this.incoming=el('aside',{class:'fh-call-incoming',hidden:true});
     this.panel.append(this.top,this.grid,this.notice,this.actions);
+    this.createControls();
     this.mini.append(this.miniBar);
     this.mini.addEventListener('pointerdown',(event)=>{
       if (event.target.closest('button')) return;
@@ -44,7 +64,7 @@ export class CallController {
     this.keydown=(event)=>{
       if (!this.active || event.repeat || !event.ctrlKey || !event.shiftKey || event.code!==this.hotkey) return;
       event.preventDefault();
-      this.run(()=>this.mic());
+      void this.performControl('mic',()=>this.mic());
     };
     document.addEventListener('keydown',this.keydown,true);
     this.watcher=setInterval(()=>{
@@ -66,6 +86,29 @@ export class CallController {
       if (this.active) this.fail(this.hub.errorText(error));
       else this.hub.run(()=>{throw error;});
     });
+  }
+
+  async performControl(key, operation) {
+    if (!this.active || this.pendingControls.has(key)) return;
+    const call=this.active;
+    const origin=document.activeElement;
+    this.pendingControls.set(key,call);
+    this.controlErrors.delete(key);
+    this.fail('');
+    this.renderControls();
+    try { await operation(); }
+    catch (error) {
+      if (this.active===call) {
+        this.controlErrors.set(key,this.hub.errorText(error));
+        this.fail(this.hub.errorText(error));
+      }
+    } finally {
+      if (this.active===call) {
+        this.pendingControls.delete(key);
+        this.renderControls();
+        if (document.activeElement===document.body && origin?.isConnected && origin.getClientRects().length) origin.focus({preventScroll:true});
+      }
+    }
   }
 
   offerIncoming(calls,rooms,settings) {
@@ -95,6 +138,7 @@ export class CallController {
       const session=await comms(this.hub,existing?'join':'start',{room:room.id,call:existing?.id,device:this.device});
       if (this.destroyed) return;
       this.active=session;
+      this.returnControl=document.activeElement;
       this.room=room;
       this.after=0;
       this.lastAck=Date.now();
@@ -110,6 +154,9 @@ export class CallController {
         onConnection:(id,state)=>{this.states.set(id,state);this.updateTiles();},
         onError:(error)=>this.fail(this.hub.errorText(error))});
       this.tick();
+      let autoMic=false;
+      try { autoMic=localStorage.getItem(preferencesKey(this.hub.member.id))==='on'; } catch { /* Start muted. */ }
+      if (autoMic && !this.streams.has('microphone')) void this.performControl('mic',()=>this.mic());
       await this.onChange?.();
     } finally {this.starting=false;}
   }
@@ -119,8 +166,12 @@ export class CallController {
     this.mini.hidden=true;
     this.root.hidden=false;
     this.render();
+    this.panel.focus({preventScroll:true});
   }
-  minimize() {this.panel.hidden=true;this.mini.hidden=false;this.renderControls();}
+  minimize() {
+    this.panel.hidden=true;this.mini.hidden=false;this.renderControls();
+    this.openCallButton.focus({preventScroll:true});
+  }
 
   async tick() {
     if (!this.active || !this.mesh || this.busy) return;
@@ -165,12 +216,18 @@ export class CallController {
     } else {
       const call=this.active;
       await comms(this.hub,'mediaGrant',{...this.args(),kind:'microphone'});
+      if (this.active!==call) return;
       const stream=await navigator.mediaDevices.getUserMedia({video:false,audio:{...this.filters,
         ...(this.input?{deviceId:{exact:this.input}}:{})}});
       if (this.active!==call) {stopStream(stream);return;}
       stopStream(old);
       this.streams.set('microphone',stream);
-      await this.mesh?.setTrack('microphone',stream.getAudioTracks()[0]);
+      const track=stream.getAudioTracks()[0];
+      track.addEventListener('ended',()=>{
+        if(this.streams.get('microphone')===stream)void this.run(()=>this.stopCapture('microphone'));
+      },{once:true});
+      await this.mesh?.setTrack('microphone',track);
+      if (this.active!==call || this.streams.get('microphone')!==stream) return;
       this.audioContext?.close().catch(()=>{});
       this.audioContext=new AudioContext();
       this.analyser=this.audioContext.createAnalyser();
@@ -189,6 +246,7 @@ export class CallController {
     else {
       const call=this.active;
       await comms(this.hub,'mediaGrant',{...this.args(),kind:'camera'});
+      if (this.active!==call) return;
       const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{
         width:{ideal:640},height:{ideal:360},frameRate:{ideal:24,max:30},
         ...(this.cameraDevice?{deviceId:{exact:this.cameraDevice}}:{})}});
@@ -202,8 +260,9 @@ export class CallController {
   }
 
   async chooseScreen() {
+    const call=this.active;
     const catalog=await comms(this.hub,'displaySources',this.args());
-    if (!this.active) return;
+    if (this.active!==call) return;
     const target=select(catalog.sources.map((item)=>[item.id,item.name]),catalog.sources[0]?.id);
     const quality=select(Object.keys(screenModes).map((item)=>[item,item.replace('p','p / ')+' FPS']),this.mode);
     const sound=field('',{type:'checkbox',disabled:!catalog.audio});
@@ -226,11 +285,13 @@ export class CallController {
       if (this.active!==call || !stage.isConnected) return;
       const [width,height,frameRate]=screenModes[mode];
       target.disabled=true;quality.disabled=true;sound.disabled=true;
-      stage.replaceChildren(button('Начать демонстрацию',()=>{
+      const launch=button('Начать демонстрацию',()=>{
+        if (this.active!==call || this.pendingControls.has('screen')) return;
+        launch.disabled=true;
         // Chromium requires activation from this click, so call capture before awaiting anything.
         const capture=navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:width},height:{ideal:height},
           frameRate:{ideal:frameRate,max:frameRate}},audio:shareAudio});
-        void this.run(async()=>{
+        void this.performControl('screen',async()=>{
           let stream;
           try {stream=await capture;} catch(error) {
             this.panel.querySelector('.fh-call-picker')?.remove();
@@ -249,7 +310,8 @@ export class CallController {
           this.panel.querySelector('.fh-call-picker')?.remove();
           this.updateTiles();this.renderControls();this.tick();
         });
-      },true),cancel());
+      },true);
+      stage.replaceChildren(launch,cancel());
     }),true,{disabled:!catalog.sources.length});
     const cancel=()=>button('Отмена',()=>{
       this.panel.querySelector('.fh-call-picker')?.remove();
@@ -285,7 +347,9 @@ export class CallController {
   }
 
   async settings() {
+    const call=this.active;
     const devices=await navigator.mediaDevices.enumerateDevices();
+    if (!call || this.active!==call) return;
     const picker=(filter,value,change)=>select([['','По умолчанию'],...devices.filter((entry)=>entry.kind===filter && entry.deviceId)
       .map((entry,index)=>[entry.deviceId,entry.label || `Устройство ${index+1}`])],value||'',{onchange:(event)=>this.run(()=>change(event.target.value))});
     const actions=stack(el('h3',null,'Устройства звонка'),
@@ -302,8 +366,9 @@ export class CallController {
         })}),title)),
       label('Ctrl+Shift + клавиша микрофона',select(['M','K','U','V'].map((value)=>['Key'+value,value]),this.hotkey,
         {onchange:(event)=>{this.hotkey=event.target.value;}})),
-      el('span',null,'Активность микрофона отображается у вашего имени.'),
-      row(button('Включить микрофон для проверки',()=>this.run(()=>this.mic(true))),button('Закрыть',()=>this.panel.querySelector('.fh-call-picker')?.remove())));
+      callMicrophoneSetting(this.hub.member.id),
+      muted('Активность микрофона отображается у вашего имени.'),
+      row(button('Включить микрофон для проверки',()=>this.performControl('mic',()=>this.mic(true))),button('Закрыть',()=>this.panel.querySelector('.fh-call-picker')?.remove())));
     this.panel.querySelector('.fh-call-picker')?.remove();
     this.panel.append(el('div',{class:'fh-call-picker'},actions));
   }
@@ -384,35 +449,75 @@ export class CallController {
   }
   render() {
     this.clock=el('span',null);
-    this.top.replaceChildren(el('strong',null,this.room.title),this.clock,
+    this.top.replaceChildren(stack(el('h2',null,this.room.title || 'Звонок FHub'),
+      row(el('span', { class:'fh-call-connection', role:'status' }, 'Звонок FHub'),this.clock)),
       button('Свернуть',()=>this.minimize()),button('На весь экран',()=>this.run(()=>this.panel.requestFullscreen())));
     this.updateTiles();this.renderControls();this.refreshClock();
   }
+  createControls() {
+    this.mediaControls=new Map();
+    const make=(key,title,icon,change)=>{
+      const state=el('span',{class:'fh-media-state'});
+      const control=button([el('span',{class:'fh-media-icon','aria-hidden':'true'},icon),
+        el('span',{class:'fh-media-title'},title),state],change,false,{class:'fh-media-control','aria-label':title});
+      this.mediaControls.set(key,{control,state});
+      return control;
+    };
+    const mic=make('mic','Микрофон','◉',()=>void this.performControl('mic',()=>this.mic()));
+    const sound=make('sound','Звук','♪',()=>{
+      this.deaf=!this.deaf;
+      for(const media of this.remote.values()) if(media.tagName==='AUDIO') media.muted=this.deaf;
+      this.renderControls();this.tick();
+    });
+    const camera=make('camera','Камера','▣',()=>void this.performControl('camera',()=>this.camera()));
+    const screen=make('screen','Демонстрация','▤',()=>void this.performControl('screen',()=>{
+      if (this.flags().screen) return this.stopCapture('screen');
+      return this.chooseScreen();
+    }));
+    this.changeScreen=button('Сменить источник',()=>void this.performControl('screen',()=>this.chooseScreen()));
+    const leave=button('Завершить звонок',()=>this.stop(true),false,{class:'fh-button fh-call-end'});
+    this.actions.append(el('div',{class:'fh-call-media','aria-label':'Управление медиа',role:'group'},mic,sound,camera,screen),
+      el('div',{class:'fh-call-extra'},this.changeScreen,button('Пригласить',()=>this.run(()=>this.invite())),
+        button('Устройства',()=>this.run(()=>this.settings())),leave));
+
+    this.miniTitle=el('strong',null,'Звонок FHub');
+    this.miniClock=el('span',null);
+    this.miniMic=button('Микрофон',()=>void this.performControl('mic',()=>this.mic()));
+    this.miniScreen=button('Стоп экран',()=>void this.performControl('screen',()=>this.stopCapture('screen')));
+    this.openCallButton=button('Открыть',()=>this.open());
+    this.miniBar.append(this.miniTitle,this.miniClock,this.miniMic,this.miniScreen,this.openCallButton,
+      button('Завершить',()=>this.stop(true),false,{class:'fh-button fh-call-end'}));
+  }
+
   renderControls() {
     const flags=this.flags();
-    const controls=[
-      button(flags.mic?'Выключить микрофон':'Включить микрофон',()=>this.run(()=>this.mic()),false,{'aria-pressed':String(flags.mic)}),
-      button(this.deaf?'Включить звук':'Выключить звук',()=>{
-        this.deaf=!this.deaf;
-        for(const media of this.remote.values()) if(media.tagName==='AUDIO') media.muted=this.deaf;
-        this.renderControls();this.tick();
-      }),
-    ];
-    this.actions.replaceChildren(...controls,button(flags.camera?'Выключить камеру':'Включить камеру',()=>this.run(()=>this.camera())),
-      button(flags.screen?'Сменить источник':'Показать экран',()=>this.run(()=>this.chooseScreen())),
-      ...[flags.screen && button('Остановить демонстрацию',()=>this.run(()=>this.stopCapture('screen')),true)].filter(Boolean),
-      button('Пригласить',()=>this.run(()=>this.invite())),button('Устройства',()=>this.run(()=>this.settings())),button('Завершить звонок',()=>this.stop(true),true));
-    this.miniClock=el('span',null);
-    this.miniBar.replaceChildren(el('strong',null,flags.screen?'● Экран передаётся':'Звонок FHub'),this.miniClock,
-      button('Микрофон',()=>this.run(()=>this.mic()),false,{'aria-pressed':String(flags.mic)}),
-      flags.screen?button('Стоп экран',()=>this.run(()=>this.stopCapture('screen'))):button('Открыть',()=>this.open()),
-      ...(flags.screen?[button('Открыть',()=>this.open())]:[]),button('Завершить',()=>this.stop(true)));
+    const values={mic:flags.mic,sound:!flags.deaf,camera:flags.camera,screen:flags.screen};
+    for (const [key,{control,state}] of this.mediaControls) {
+      const active=values[key], busy=this.pendingControls.has(key), error=this.controlErrors.get(key);
+      control.dataset.state=error?'error':active?'on':'off';
+      control.setAttribute('aria-pressed',String(active));
+      control.setAttribute('aria-busy',String(busy));
+      control.disabled=busy;
+      if (error) control.title=error;
+      else control.removeAttribute('title');
+      state.textContent=busy?'Подождите…':error?'Ошибка':active?'Включено':'Выключено';
+    }
+    this.changeScreen.hidden=!flags.screen;
+    this.changeScreen.disabled=this.pendingControls.has('screen');
+    this.miniTitle.textContent=flags.screen?'● Экран передаётся':'Звонок FHub';
+    this.miniMic.setAttribute('aria-pressed',String(flags.mic));
+    this.miniMic.disabled=this.pendingControls.has('mic');
+    this.miniScreen.hidden=!flags.screen;
+    this.miniScreen.disabled=this.pendingControls.has('screen');
     this.refreshClock();
   }
 
   stop(notify=true) {
     const args=this.active && this.args();
+    const returnFocus=this.root.contains(document.activeElement);
     this.active=null;
+    this.pendingControls.clear();
+    this.controlErrors.clear();
     this.mesh?.close();this.mesh=null;
     for (const stream of this.streams.values()) stopStream(stream);
     this.streams.clear();
@@ -427,6 +532,8 @@ export class CallController {
     this.panel.querySelector('.fh-call-picker')?.remove();
     this.panel.hidden=true;this.mini.hidden=true;
     this.root.hidden=this.incoming.hidden;
+    if (returnFocus && this.returnControl?.isConnected && this.returnControl.getClientRects().length) this.returnControl.focus({preventScroll:true});
+    this.returnControl=null;
     if (document.fullscreenElement && this.panel.contains(document.fullscreenElement)) document.exitFullscreen().catch(()=>{});
     void comms(this.hub,'captureClear').catch(()=>{});
     if(notify && args) void comms(this.hub,'leaveCall',args).catch(()=>{});

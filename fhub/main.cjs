@@ -12,7 +12,7 @@ const { createRuntime } = require('./runtime-main.cjs');
 const { createComms } = require('./comms-main.cjs');
 const { createIntelligence } = require('./intelligence-main.cjs');
 const { makeGitHubBridge } = require('./github-main.cjs');
-const { resolveFHubConfig, serviceUrl } = require('./config.cjs');
+const { resolveFHubConfig, serviceUrl, functionsRequestUrl } = require('./config.cjs');
 
 const MAX_BYTES = 25 * 1024 * 1024;
 const MAX_PREVIEW = 5 * 1024 * 1024;
@@ -74,12 +74,13 @@ function preview(bytes, name) {
   return null;
 }
 
-function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, shell, safeStorage, userDir, desktopCapturer, Notification, BrowserView, electronSession }) {
+function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, shell, safeStorage, userDir, desktopCapturer, Notification, BrowserView, electronSession, handleDistribution }) {
   const github = makeGitHubBridge({ dialog, shell, safeStorage, userDir, getWindow, filename, preview });
   const comms = createComms({dialog,getWindow,launcherFile,desktopCapturer,Notification,getConfig});
   let connection;
   let generation = 0;
   let serial = Promise.resolve();
+  let authFlight;
   const runtime=createRuntime({dialog,BrowserView,session:electronSession,getWindow,getCurrent:()=>connection,
     query:(current,op,args)=>github(current,{...args,op},()=>current===connection,true),emit:notify});
 
@@ -158,7 +159,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
       realtime: { transport: class extends WebSocket {
         constructor(url, ...args) { super(serviceUrl(url, config, 'realtime'), ...args); }
       } },
-      global: { fetch: (url, opts = {}) => fetch(serviceUrl(serviceUrl(url, config, 'auth'), config, 'storage'), {
+      global: { fetch: (url, opts = {}) => fetch(functionsRequestUrl(serviceUrl(serviceUrl(url, config, 'auth'), config, 'storage'), config), {
         ...opts, signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000),
         redirect: 'error',
       }) },
@@ -201,8 +202,10 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
 
   async function ensureAccess(client) {
     if (!result(await client.rpc('fhub_touch'))) {
-      clear();
-      notify('denied');
+      if(connection?.client===client){
+        clear();
+        notify('denied');
+      }
       throw new Error('Доступ к FHub отозван');
     }
   }
@@ -234,6 +237,13 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
 
   const handlers = {
     snapshot,
+    async aiControl(client,input) {
+      if(!input||!['list','preview','connect','configure','revoke','approve','reject'].includes(input.action)||
+        !input.args||typeof input.args!=='object'||Array.isArray(input.args)||JSON.stringify(input.args).length>6000) {
+        throw new Error('Недопустимый запрос AI Manager');
+      }
+      return result(await client.rpc('fhub_ai_control',{action:input.action,args:input.args}));
+    },
     async entry(client, entry) {
       return result(await client.from('fhub_entries').select('*').eq('id', id(entry)).eq('removed', false).maybeSingle());
     },
@@ -287,6 +297,14 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
     },
     async history(client, entry) {
       return listAll(client.from('fhub_activity').select('*').eq('entry_id', id(entry)).order('id', { ascending: false }));
+    },
+    async adminUsers(client, value) {
+      if (!Number.isInteger(value.page) || value.page < 0 || value.page > 1000) throw new Error('Недопустимая страница');
+      return result(await client.rpc('fhub_admin_users', { search_text: string(value.query, 160), page_index: value.page }));
+    },
+    async adminAudit(client, before) {
+      if (before != null && (!Number.isSafeInteger(before) || before < 1)) throw new Error('Недопустимый курсор');
+      return result(await client.rpc('fhub_admin_audit', { before_id: before }));
     },
     async member(client, value) {
       return result(await client.rpc('fhub_set_member', {
@@ -392,17 +410,22 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
       return null;
     }
     const request = generation;
-    const pending = serial.then(() => connect(token, request));
+    if(authFlight?.token===token&&authFlight.generation===request)return authFlight.promise;
+    const pending = serial.then(() => connect(token, request)).finally(()=>{
+      if(authFlight?.promise===pending)authFlight=undefined;
+    });
+    authFlight={token,generation:request,promise:pending};
     serial = pending.catch(() => {});
     return pending;
   });
 
   ipcMain.handle('fhub:command', async (event, operation, value) => {
-    if (!trusted(event) || (!['github','comms','runtime','intelligence'].includes(operation) && !Object.hasOwn(handlers, operation)) || !connection) throw new Error('Нет доступа к FHub');
+    if (!trusted(event) || (!['github','comms','runtime','intelligence','distribution'].includes(operation) && !Object.hasOwn(handlers, operation)) || !connection) throw new Error('Нет доступа к FHub');
     const current = connection;
     let output;
     try {
-      if (operation==='runtime') output=await runtime.handle(current,value);
+      if (operation==='distribution') output=await handleDistribution(id(value.project), value.action, value.version);
+      else if (operation==='runtime') output=await runtime.handle(current,value);
       else if (operation==='intelligence') return await intelligence.handle(current,value);
       else if (operation==='comms') output=await comms.handle(current,value,event.senderFrame,()=>connection===current);
       else output = operation === 'github' ? await github(current, value, () => current === connection) : await handlers[operation](current.client, value);
@@ -416,7 +439,7 @@ function registerFHub({ ipcMain, dialog, getWindow, getConfig, launcherFile, she
     return output;
   });
 
-  return { clear, allowMedia:comms.allowMedia, checkMedia:comms.checkMedia, checkDisplay:comms.checkDisplay, fullscreen:comms.fullscreen, share:comms.share };
+  return { clear, distributionSession: () => connection, allowMedia:comms.allowMedia, checkMedia:comms.checkMedia, checkDisplay:comms.checkDisplay, fullscreen:comms.fullscreen, share:comms.share };
 }
 
 module.exports = { registerFHub, filename, preview };

@@ -6,9 +6,19 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 const http = require('http');
-const { URL } = require('url');
+const { URL, pathToFileURL } = require('url');
 const { spawn } = require('child_process');
 const { registerFHub } = require('./fhub/main.cjs');
+const { resolveLauncherAuth, isMigrationBuild, isPublicBeta } = require('./fhub/launcher-auth.cjs');
+const { startBetaUpdates, updateChannels } = require('./fhub/beta-updates.cjs');
+const { verifyBetaSignature, verifyBetaDownload } = require('./fhub/beta-signature.cjs');
+const { diagnoseServers } = require('./fhub/diagnostics.cjs');
+const { launcherDialogs } = require('./launcher-dialogs.cjs');
+const { games } = require('./distribution/catalog.cjs');
+const { createGameManager } = require('./distribution/manager.cjs');
+const { developerBuilds, visibleDeveloperBuilds } = require('./distribution/developer.cjs');
+const parentedDialogs = launcherDialogs(dialog, () => BrowserWindow.getFocusedWindow());
+const isTatNet = resolveLauncherAuth().backend === 'tatnet';
 
 // Russia/unstable-provider hardening: Electron/Chromium can break on HTTP/2/QUIC
 // with Cloudflare/GitHub/Supabase routes. Node HTTPS still uses HTTP/1.1.
@@ -20,10 +30,11 @@ try {
 
 // Profiles must be configured before reading app.getPath('userData').
 const profileArg = (process.argv.find((a) => a.startsWith('--profile=')) || '').split('=')[1];
-if (profileArg) {
-  const safeProfile = String(profileArg).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
+if (profileArg || isTatNet || isMigrationBuild) {
+  const safeProfile = (profileArg || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'default';
   const base = path.join(app.getPath('appData'), 'Fraktum Launcher');
-  app.setPath('userData', path.join(base, safeProfile));
+  const profileDir = path.join(isPublicBeta ? base + ' Public Beta' : (isTatNet || isMigrationBuild) ? base + ' TatNet' : base, safeProfile);
+  app.setPath('userData', profileDir);
 }
 
 let log;
@@ -41,11 +52,39 @@ try {
 }
 
 let autoUpdater = null;
+let betaUpdates;
+let betaUpdateStatus;
+function startPublicBetaUpdater() {
+  const { fraktumBetaFeed, fraktumBetaPublisher } = require('./package.json');
+  if (betaUpdates || !app.isPackaged || process.platform !== 'win32' || !fraktumBetaFeed || !fraktumBetaPublisher) return;
+  const { NsisUpdater } = require('electron-updater');
+  const updater = new NsisUpdater({ provider: 'generic', url: fraktumBetaFeed });
+  const appUpdate = require('js-yaml').load(fs.readFileSync(path.join(process.resourcesPath, 'app-update.yml'), 'utf8'));
+  const publisher = Array.isArray(appUpdate.publisherName) ? appUpdate.publisherName : [appUpdate.publisherName];
+  if (appUpdate.url !== fraktumBetaFeed || publisher.length !== 1 || publisher[0] !== fraktumBetaPublisher) {
+    throw new Error('Конфигурация подписи Public Beta не совпадает');
+  }
+  if (appUpdate.channel !== updateChannels.publicBeta) throw new Error('Неверный канал Public Beta');
+  updater.verifyUpdateCodeSignature = verifyBetaSignature;
+  const notify = status => { betaUpdateStatus = { ...status, currentVersion: app.getVersion() }; sendToRenderer('update:status', betaUpdateStatus); };
+  const progress = percent => mainWin?.setProgressBar(percent === null ? -1 : percent / 100);
+  betaUpdates = startBetaUpdates(updater, {
+    notify, progress,
+    validateInstall: info => verifyBetaDownload(info, fraktumBetaPublisher),
+    async confirm(message, detail, action) {
+      if (!mainWin || mainWin.isDestroyed()) return false;
+      const result = await parentedDialogs.showMessageBox(mainWin, { type: 'question',
+        buttons: [action, 'Позже'], defaultId: 1, cancelId: 1, message, detail });
+      return result.response === 0;
+    },
+    report(error) { log.warn('[Public Beta updater]', error?.code || error?.name || 'failed'); },
+  });
+}
 try {
-  ({ autoUpdater } = require('electron-updater'));
-  autoUpdater.logger = log;
-  if (autoUpdater.logger?.transports?.file) autoUpdater.logger.transports.file.level = 'info';
-  log.info('[Updater] electron-updater initialized');
+  if (!isTatNet && !isMigrationBuild) ({ autoUpdater } = require('electron-updater'));
+  if (autoUpdater) autoUpdater.logger = log;
+  if (autoUpdater?.logger?.transports?.file) autoUpdater.logger.transports.file.level = 'info';
+  if (autoUpdater) log.info('[Updater] electron-updater initialized');
 } catch (e) {
   log.warn('[Updater] electron-updater unavailable:', String(e?.message || e));
 }
@@ -54,27 +93,35 @@ const isMac = process.platform === 'darwin';
 const isWin = process.platform === 'win32';
 let mainWin = null;
 let fhub;
-let extractZip = null;
-try {
-  extractZip = require('extract-zip');
-} catch (_e) {
-  extractZip = null;
-}
-
 const userDir = app.getPath('userData');
 const cfgFile = path.join(userDir, 'config.json');
 const savesDir = path.join(userDir, 'saves');
 const gamesDir = path.join(userDir, 'games');
 
-const CARD_GAME_OWNER = 'sonor71';
-const CARD_GAME_REPO = 'fraktum-tcg';
-const CARD_GAME_RELEASE_ENDPOINT = `https://api.github.com/repos/${CARD_GAME_OWNER}/${CARD_GAME_REPO}/releases/latest`;
-const CARD_GAME_ASSET_RE = /^fraktum-game-v[0-9][a-zA-Z0-9._-]*\.zip$/i;
-const cardGameDir = path.join(gamesDir, 'fraktum-card-game');
-const cardGameZip = path.join(cardGameDir, 'fraktum-game.zip');
-const cardGameExtractDir = path.join(cardGameDir, 'current');
-let cardGameServer = null;
-let cardGameServerUrl = null;
+const cardGameExtractDir = path.join(gamesDir, 'fraktum-card-game', 'current');
+const launcherUrl = pathToFileURL(path.join(__dirname, 'index.html')).href;
+let cardGameServer;
+let cardGameWindow;
+let runningCardBuild;
+const cards = createGameManager({
+  game: games.cards, userDir, defaultRoot: path.join(gamesDir, games.cards.id),
+  emit: (channel, payload) => sendToRenderer(channel, { gameId: 'cards', ...payload }),
+  legacy: () => fs.existsSync(path.join(cardGameExtractDir, 'index.html'))
+    ? { dir: cardGameExtractDir, version: getCfg().cardGameVersion || null, legacy: true } : null,
+  getDeveloperBuilds: allowedDeveloperBuilds,
+});
+
+async function allowedDeveloperBuilds(project) {
+  const connection = fhub?.distributionSession();
+  const records = await developerBuilds(connection, project);
+  if (fhub.distributionSession() !== connection) throw new Error('Сеанс FHub завершён');
+  return records;
+}
+
+function trustedLauncher(event) {
+  return mainWin && event.sender === mainWin.webContents &&
+    event.senderFrame === mainWin.webContents.mainFrame && event.senderFrame.url === launcherUrl;
+}
 
 // Reusable HTTPS agent. GitHub/Supabase downloads are noticeably slower when
 // every request opens a fresh TLS connection, especially through VPN.
@@ -122,37 +169,6 @@ function getLauncherConfig() {
   return {};
 }
 
-function getCardGameConfig() {
-  const cfg = getLauncherConfig().cardGame || {};
-  return {
-    owner: String(cfg.githubOwner || process.env.FRAKTUM_CARD_GAME_GITHUB_OWNER || CARD_GAME_OWNER).trim(),
-    repo: String(cfg.githubRepo || process.env.FRAKTUM_CARD_GAME_GITHUB_REPO || CARD_GAME_REPO).trim(),
-    releaseEndpoint: String(cfg.releaseEndpoint || process.env.FRAKTUM_CARD_GAME_RELEASE_ENDPOINT || '').trim(),
-    releaseTag: String(cfg.releaseTag || process.env.FRAKTUM_CARD_GAME_RELEASE_TAG || '').trim(),
-    directZipUrl: String(cfg.directZipUrl || process.env.FRAKTUM_CARD_GAME_ZIP_URL || '').trim(),
-    directZipVersion: String(cfg.directZipVersion || process.env.FRAKTUM_CARD_GAME_ZIP_VERSION || 'manual').trim(),
-    assetRegex: String(cfg.assetRegex || '^fraktum-game-v[0-9][a-zA-Z0-9._-]*\\.zip$').trim(),
-    githubToken: String(cfg.githubToken || process.env.FRAKTUM_GITHUB_TOKEN || process.env.GH_TOKEN || '').trim(),
-    // Prefer GitHub's browser_download_url because it redirects to a fast signed CDN URL.
-    // The API asset URL is kept as a fallback for private repos.
-    useApiAssetDownload: Boolean(cfg.useApiAssetDownload),
-    downloadTimeoutMs: Math.max(30000, Number(cfg.downloadTimeoutMs || 300000)),
-  };
-}
-
-function makeGitHubError(error, cfg) {
-  const status = Number(error?.statusCode || 0);
-  if (status === 404) {
-    return new Error(
-      `GitHub Release не найден для ${cfg.owner}/${cfg.repo}. ` +
-      `Проверь token для private repo и точный tag в launcher.config.json -> cardGame.releaseTag. ` +
-      `Для твоего релиза нужен releaseTag: "game-v0.1.0". ` +
-      `Можно обойти это через launcher.config.json -> cardGame.directZipUrl.`
-    );
-  }
-  return error;
-}
-
 function safeBasename(value, fallback = 'file') {
   return String(value || fallback).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || fallback;
 }
@@ -171,7 +187,8 @@ if (!gotLock) {
 
 function injectMouseSafetyCss() { 
     const currentUrl = mainWin?.webContents?.getURL?.() || '';
-  if (!currentUrl.startsWith('file://') || currentUrl.includes('/games/fraktum-card-game/')) {
+  if (!currentUrl.startsWith('file://') || currentUrl === pathToFileURL(path.join(__dirname, 'index.html')).href ||
+      currentUrl.includes('/games/fraktum-card-game/')) {
     return;
   }
 
@@ -235,7 +252,7 @@ function createWindow() {
     height: 780,
     minWidth: 1024,
     minHeight: 640,
-    backgroundColor: '#0a0f1b',
+    backgroundColor: '#0c111a',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -292,6 +309,12 @@ function createWindow() {
       mainWin.focus();
     } catch (_e) {}
     mainWin?.show();
+    if (isPublicBeta) {
+      try { startPublicBetaUpdater(); } catch {
+        betaUpdateStatus = { state: 'error' };
+        sendToRenderer('update:status', betaUpdateStatus);
+      }
+    }
   });
 
   if (app.isPackaged && autoUpdater) {
@@ -341,7 +364,7 @@ function setupAutoUpdate() {
   sendToRenderer('update:status', { state: 'downloaded', version: info?.version || null });
 
   try {
-    const res = dialog.showMessageBoxSync(mainWin, {
+    const res = parentedDialogs.showMessageBoxSync(mainWin, {
       type: 'question',
       buttons: ['Перезапустить сейчас', 'Позже'],
       defaultId: 0,
@@ -390,45 +413,6 @@ async function safeCheckForUpdates() {
 
 function sendToRenderer(channel, payload) {
   if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(channel, payload);
-}
-
-function httpsGet(url, { headers = {}, timeoutMs = 60000 } = {}) {
-  return new Promise((resolve, reject) => {
-    const target = new URL(url);
-    const req = https.get(target, {
-      agent: downloadAgent,
-      highWaterMark: 1024 * 1024,
-      headers: {
-        'User-Agent': 'FraktumLauncher/1.1.7',
-        Accept: 'application/vnd.github+json, application/json, */*',
-        ...headers,
-      },
-      timeout: timeoutMs,
-    }, (res) => resolve(res));
-
-    req.on('timeout', () => {
-      req.destroy(new Error(`Request timeout: ${url}`));
-    });
-    req.on('error', reject);
-  });
-}
-
-async function fetchJson(url, { headers = {} } = {}) {
-  const res = await httpsGet(url, { headers });
-  if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-    return fetchJson(res.headers.location, { headers });
-  }
-  const chunks = [];
-  for await (const chunk of res) chunks.push(chunk);
-  const body = Buffer.concat(chunks).toString('utf8');
-  if (res.statusCode !== 200) {
-    const err = new Error(`GitHub API failed: HTTP ${res.statusCode} ${body.slice(0, 300)}`);
-    err.statusCode = res.statusCode;
-    err.body = body;
-    err.url = url;
-    throw err;
-  }
-  return JSON.parse(body);
 }
 
 function downloadToFile(url, destination, { onProgress, headers = {}, redirectCount = 0, timeoutMs = 300000, expectedTotal = 0 } = {}) {
@@ -564,222 +548,6 @@ function downloadToFile(url, destination, { onProgress, headers = {}, redirectCo
   });
 }
 
-function runPowershell(command, args = []) {
-  return new Promise((resolve, reject) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', command, ...args], {
-      windowsHide: true,
-      stdio: 'ignore',
-    });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0) resolve(true);
-      else reject(new Error(`PowerShell failed with exit code ${code}`));
-    });
-  });
-}
-
-async function extractZipFile(zipPath, destination) {
-  fs.rmSync(destination, { recursive: true, force: true });
-  fs.mkdirSync(destination, { recursive: true });
-
-  if (extractZip) {
-    await extractZip(zipPath, { dir: destination });
-    return true;
-  }
-
-  if (!isWin) throw new Error('extract-zip is not installed and PowerShell fallback is Windows-only');
-  await runPowershell('Expand-Archive', ['-LiteralPath', zipPath, '-DestinationPath', destination, '-Force']);
-  return true;
-}
-
-async function getLatestCardGameRelease() {
-  const cfg = getCardGameConfig();
-
-  // Fast manual mode: paste a direct ZIP URL into launcher.config.json.
-  // ZIP must contain built web files with index.html at archive root.
-  // Private GitHub release links return 404 unless the token is passed.
-  if (cfg.directZipUrl) {
-    const directHeaders = {};
-    if (cfg.githubToken && /github\.com/i.test(cfg.directZipUrl)) {
-      directHeaders.Authorization = `Bearer ${cfg.githubToken}`;
-      directHeaders.Accept = 'application/octet-stream';
-    }
-
-    return {
-      tag: cfg.directZipVersion || cfg.releaseTag || 'manual',
-      name: path.basename(new URL(cfg.directZipUrl).pathname) || 'fraktum-game.zip',
-      url: cfg.directZipUrl,
-      fallbackUrl: '',
-      downloadHeaders: directHeaders,
-      fallbackHeaders: directHeaders,
-      size: 0,
-      publishedAt: null,
-      source: 'directZipUrl',
-      privateDownload: Boolean(cfg.githubToken),
-    };
-  }
-
-  const endpoint = cfg.releaseEndpoint || (cfg.releaseTag
-    ? `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/releases/tags/${encodeURIComponent(cfg.releaseTag)}`
-    : `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/releases/latest`);
-  const headers = {};
-  if (cfg.githubToken) headers.Authorization = `Bearer ${cfg.githubToken}`;
-
-  let release;
-  try {
-    release = await fetchJson(endpoint, { headers });
-  } catch (error) {
-    throw makeGitHubError(error, cfg);
-  }
-
-  const assets = Array.isArray(release.assets) ? release.assets : [];
-  let assetRegex;
-  try {
-    assetRegex = new RegExp(cfg.assetRegex, 'i');
-  } catch (_e) {
-    assetRegex = CARD_GAME_ASSET_RE;
-  }
-
-  const asset = assets.find((a) => assetRegex.test(String(a.name || '')))
-    || assets.find((a) => /fraktum.*game.*\.zip$/i.test(String(a.name || '')))
-    || assets.find((a) => /\.zip$/i.test(String(a.name || '')));
-
-  if (!asset?.browser_download_url) {
-    throw new Error(
-      `В Release ${cfg.owner}/${cfg.repo} нет ZIP-ассета карточной игры. ` +
-      `Загрузи в GitHub Release архив, где index.html лежит в корне, ` +
-      `или пропиши прямую ссылку на ZIP в launcher.config.json -> cardGame.directZipUrl.`
-    );
-  }
-
-  const downloadHeaders = {};
-  if (cfg.githubToken) {
-    downloadHeaders.Authorization = `Bearer ${cfg.githubToken}`;
-    downloadHeaders.Accept = 'application/octet-stream';
-  }
-
-  const primaryUrl = String((cfg.useApiAssetDownload && cfg.githubToken && asset.url)
-    ? asset.url
-    : asset.browser_download_url);
-  const fallbackUrl = String((cfg.githubToken && asset.url && primaryUrl !== asset.url) ? asset.url : '');
-
-  return {
-    tag: String(release.tag_name || 'unknown'),
-    name: String(asset.name || 'fraktum-game.zip'),
-    url: primaryUrl,
-    fallbackUrl,
-    downloadHeaders,
-    fallbackHeaders: downloadHeaders,
-    size: Number(asset.size || 0),
-    publishedAt: release.published_at || null,
-    source: endpoint,
-    privateDownload: Boolean(cfg.githubToken),
-  };
-}
-
-function getCardGameStatusSync() {
-  const cfg = getCfg();
-  const indexFile = path.join(cardGameExtractDir, 'index.html');
-  return {
-    installed: fs.existsSync(indexFile),
-    version: cfg.cardGameVersion || null,
-    asset: cfg.cardGameAsset || null,
-    installedAt: cfg.cardGameInstalledAt || null,
-    dir: cardGameExtractDir,
-    url: cardGameServerUrl,
-  };
-}
-
-async function getCardGameStatus({ checkLatest = false } = {}) {
-  const local = getCardGameStatusSync();
-  if (!checkLatest) {
-    return {
-      ...local,
-      latestVersion: null,
-      latestAsset: null,
-      latestSize: 0,
-      updateAvailable: false,
-      needsInstall: !local.installed,
-    };
-  }
-
-  try {
-    const latest = await getLatestCardGameRelease();
-    const updateAvailable = !local.installed || !local.version || local.version !== latest.tag;
-    return {
-      ...local,
-      latestVersion: latest.tag,
-      latestAsset: latest.name,
-      latestSize: latest.size,
-      latestPublishedAt: latest.publishedAt,
-      updateAvailable,
-      needsInstall: !local.installed,
-    };
-  } catch (error) {
-    return {
-      ...local,
-      latestVersion: null,
-      latestAsset: null,
-      latestSize: 0,
-      updateAvailable: false,
-      needsInstall: !local.installed,
-      latestError: String(error?.message || error),
-    };
-  }
-}
-
-async function installOrUpdateCardGame({ force = false } = {}) {
-  fs.mkdirSync(cardGameDir, { recursive: true });
-  sendToRenderer('game:status', { state: 'checking', gameId: 'cards' });
-
-  const latest = await getLatestCardGameRelease();
-  const current = getCardGameStatusSync();
-  if (!force && current.installed && current.version === latest.tag) {
-    sendToRenderer('game:status', { state: 'ready', gameId: 'cards', version: latest.tag, cached: true });
-    return { ok: true, version: latest.tag, cached: true, dir: cardGameExtractDir };
-  }
-
-  sendToRenderer('game:status', { state: 'downloading', gameId: 'cards', version: latest.tag, asset: latest.name });
-  try {
-    await downloadToFile(latest.url, cardGameZip, {
-      headers: latest.downloadHeaders || {},
-      timeoutMs: getCardGameConfig().downloadTimeoutMs,
-      expectedTotal: latest.size || 0,
-      onProgress: (progress) => sendToRenderer('game:progress', { gameId: 'cards', ...progress }),
-    });
-  } catch (primaryError) {
-    if (!latest.fallbackUrl) throw primaryError;
-    log.warn('[Game] primary release download failed, trying API asset fallback:', String(primaryError?.message || primaryError));
-    sendToRenderer('game:status', { state: 'downloading', gameId: 'cards', version: latest.tag, asset: latest.name, fallback: true });
-    await downloadToFile(latest.fallbackUrl, cardGameZip, {
-      headers: latest.fallbackHeaders || latest.downloadHeaders || {},
-      timeoutMs: getCardGameConfig().downloadTimeoutMs,
-      expectedTotal: latest.size || 0,
-      onProgress: (progress) => sendToRenderer('game:progress', { gameId: 'cards', ...progress }),
-    });
-  }
-
-  if (!fs.existsSync(cardGameZip)) {
-    throw new Error(`ZIP was not saved after download: ${cardGameZip}`);
-  }
-  const downloadedSize = fs.statSync(cardGameZip).size;
-  if (downloadedSize < 1024) {
-    throw new Error(`Downloaded ZIP is too small (${downloadedSize} bytes). Check GitHub token, release asset and network.`);
-  }
-
-  sendToRenderer('game:status', { state: 'extracting', gameId: 'cards', version: latest.tag });
-  await extractZipFile(cardGameZip, cardGameExtractDir);
-
-  const indexFile = path.join(cardGameExtractDir, 'index.html');
-  if (!fs.existsSync(indexFile)) {
-    throw new Error('Downloaded game archive does not contain index.html at root');
-  }
-
-  setCfg({ cardGameVersion: latest.tag, cardGameAsset: latest.name, cardGameInstalledAt: new Date().toISOString() });
-  sendToRenderer('game:status', { state: 'ready', gameId: 'cards', version: latest.tag, cached: false });
-  return { ok: true, version: latest.tag, cached: false, dir: cardGameExtractDir };
-}
-
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -806,47 +574,57 @@ function serveStaticFile(rootDir, req, res) {
 
     const root = path.resolve(rootDir);
     let filePath = path.resolve(path.join(root, pathname));
-    if (!filePath.startsWith(root)) {
+    const within = path.relative(root, filePath);
+    if (!within || within === '..' || within.startsWith('..' + path.sep) || path.isAbsolute(within) ||
+        within.split(path.sep).some(part => part.startsWith('.'))) {
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      if (path.extname(filePath)) { res.writeHead(404); res.end(); return; }
+      filePath = path.join(root, 'index.html');
+    }
+    if (fs.realpathSync(filePath) !== path.join(fs.realpathSync(root), path.relative(root, filePath))) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
     }
 
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      // SPA/HashRouter fallback. This also keeps direct route reloads safe.
-      filePath = path.join(root, 'index.html');
-    }
-
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
-      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
     });
     fs.createReadStream(filePath).pipe(res);
   } catch (error) {
     res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end(String(error?.message || error));
+    res.end('Game file unavailable');
   }
 }
 
-function startCardGameServer() {
-  if (cardGameServer && cardGameServerUrl) return Promise.resolve(cardGameServerUrl);
-
+function startCardGameServer(directory) {
+  const port = getCfg().cardGameLocalPort;
+  const previous = Number.isInteger(port) && port > 1024 && port <= 65535 ? port : 0;
   return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => serveStaticFile(cardGameExtractDir, req, res));
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
+    const server = http.createServer((request, response) => {
+      if (request.headers.host !== '127.0.0.1:' + server.address()?.port || !['GET','HEAD'].includes(request.method)) {
+        response.writeHead(403); response.end(); return;
+      }
+      serveStaticFile(directory, request, response);
+    });
+    server.on('error', error => reject(error));
+    server.listen(previous, '127.0.0.1', () => {
       cardGameServer = server;
-      cardGameServerUrl = `http://127.0.0.1:${address.port}/`;
-      log.info('[Cards] local server started:', cardGameServerUrl);
-      resolve(cardGameServerUrl);
+      setCfg({ cardGameLocalPort: server.address().port });
+      resolve(`http://127.0.0.1:${server.address().port}/`);
     });
   });
 }
 
 async function getLauncherSupabaseSessionForGame() {
+  if (isTatNet) return null; // The downloaded TCG still uses its own Auth project.
   if (!mainWin || mainWin.isDestroyed()) return null;
 
   try {
@@ -932,49 +710,72 @@ function appendGameLaunchParams(baseUrl, { session, source = 'launcher' } = {}) 
   return url.toString();
 }
 
-function waitForGameDomReady() {
-  if (!mainWin || mainWin.isDestroyed()) return Promise.resolve();
-
-  return new Promise((resolve) => {
-    const done = () => {
-      try {
-        mainWin.setIgnoreMouseEvents(false);
-        mainWin.setFocusable(true);
-        mainWin.focus();
-      } catch (_e) {}
-      injectMouseSafetyCss();
-      resolve();
+let openingCards;
+async function openCardGame(developerProject) {
+  const opening = async () => {
+    const record = await cards.launchPath(developerProject, async (selected) => {
+      if (selected.project !== developerProject) throw new Error('Запускайте закрытую сборку из её проекта FHub');
+      const available = await allowedDeveloperBuilds(selected.project);
+      if (!available.some(item => item.version === selected.version && item.sha256 === selected.sha256)) {
+        throw new Error('Доступ к этой сборке отозван');
+      }
+    });
+    if (cardGameWindow) {
+      if (runningCardBuild !== record.dir) throw new Error('Закройте окно игры перед запуском другой сборки');
+      cardGameWindow.focus();
+      return { ok: true };
+    }
+    const url = await startCardGameServer(record.dir);
+    const loopback = new URL(url).origin;
+    cardGameWindow = new BrowserWindow({ width: 1280, height: 780, title: 'Fraktum TCG',
+      webPreferences: { partition: 'persist:fraktum-tcg', sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    runningCardBuild = record.dir;
+    cardGameWindow.webContents.setWindowOpenHandler(({ url: target }) => {
+      if (/^https:\/\//i.test(target)) void shell.openExternal(target);
+      return { action: 'deny' };
+    });
+    const limitNavigation = (event, target) => {
+      if (new URL(target).origin !== loopback) event.preventDefault();
     };
-
-    mainWin.webContents.once('dom-ready', done);
-    setTimeout(done, 1600);
-  });
-}
-
-async function openCardGame({ forceUpdate = false } = {}) {
-  const install = await installOrUpdateCardGame({ force: forceUpdate });
-  const url = await startCardGameServer();
-  const launcherSession = await getLauncherSupabaseSessionForGame();
-  const launchUrl = appendGameLaunchParams(url, { session: launcherSession, source: 'launcher' });
-
-  sendToRenderer('game:status', { state: 'launching', gameId: 'cards', version: install.version, url, authHandoff: Boolean(launcherSession) });
-  try { mainWin.webContents.closeDevTools(); } catch (_e) {}
-  await mainWin.loadURL(launchUrl);
-  await waitForGameDomReady();
-  return { ok: true, launched: true, gameId: 'cards', url, version: install.version, authHandoff: Boolean(launcherSession) };
+    cardGameWindow.webContents.on('will-navigate', limitNavigation);
+    cardGameWindow.webContents.on('will-redirect', limitNavigation);
+    cardGameWindow.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    cardGameWindow.webContents.session.setPermissionCheckHandler(() => false);
+    cardGameWindow.once('closed', () => {
+      cardGameWindow = null;
+      runningCardBuild = null;
+      cardGameServer?.close();
+      cardGameServer = null;
+    });
+    const launcherSession = record.channel === 'developer' ? null : await getLauncherSupabaseSessionForGame();
+    try { await cardGameWindow.loadURL(appendGameLaunchParams(url, { session: launcherSession, source: 'launcher' })); }
+    catch (error) { cardGameWindow?.destroy(); throw error; }
+    return { ok: true, version: record.version };
+  };
+  openingCards ||= opening().finally(() => { openingCards = null; });
+  return openingCards;
 }
 
 function setupIpc() {
   fhub = registerFHub({
-    ipcMain, dialog, shell, safeStorage, userDir, desktopCapturer, Notification, BrowserView, electronSession:session, getWindow: () => mainWin, getConfig: getLauncherConfig,
+    ipcMain, dialog: parentedDialogs, shell, safeStorage, userDir, desktopCapturer, Notification, BrowserView, electronSession:session, getWindow: () => mainWin, getConfig: getLauncherConfig,
     launcherFile: path.join(__dirname, 'index.html'),
+    async handleDistribution(project, action, version) {
+      if (action === 'list') return visibleDeveloperBuilds(await allowedDeveloperBuilds(project));
+      if (action === 'install') {
+        if (!/^dev-[1-9]\d{0,19}$/.test(version)) throw new Error('Выберите проверенную сборку');
+        return cards.install({ developerProject: project, version });
+      }
+      if (action === 'launch') return openCardGame(project);
+      throw new Error('Неизвестное действие со сборкой');
+    },
   });
   ipcMain.handle('select-exe', async () => {
     const filters = isWin
       ? [{ name: 'Executable', extensions: ['exe'] }]
       : [{ name: 'Executable', extensions: ['*'] }];
 
-    const { canceled, filePaths } = await dialog.showOpenDialog(mainWin, {
+    const { canceled, filePaths } = await parentedDialogs.showOpenDialog(mainWin, {
       title: 'Выбери исполняемый файл игры',
       properties: ['openFile'],
       filters,
@@ -992,10 +793,11 @@ function setupIpc() {
     return { path: exePath, name: path.basename(exePath), exists: fs.existsSync(exePath) };
   });
 
-  ipcMain.handle('run-game', async (_evt, { gameId, args = [], forceUpdate = false } = {}) => {
+  ipcMain.handle('run-game', async (event, { gameId, args = [] } = {}) => {
+    if (!trustedLauncher(event)) throw new Error('Запуск доступен только из лаунчера');
     const normalizedGameId = String(gameId || '').toLowerCase();
     if (normalizedGameId === 'cards' || normalizedGameId === 'card' || normalizedGameId === 'fraktum-tcg') {
-      return openCardGame({ forceUpdate: Boolean(forceUpdate) });
+      return openCardGame();
     }
 
     const { exePath } = getCfg();
@@ -1035,7 +837,7 @@ function setupIpc() {
     const src = path.join(savesDir, `${safeSlot}.zip`);
     if (!fs.existsSync(src)) return { ok: false, reason: 'empty' };
 
-    const { canceled, filePath } = await dialog.showSaveDialog(mainWin, {
+    const { canceled, filePath } = await parentedDialogs.showSaveDialog(mainWin, {
       title: `Сохранить ${safeSlot}.zip`,
       defaultPath: `${safeSlot}.zip`,
     });
@@ -1061,25 +863,38 @@ function setupIpc() {
     return { ok: true, zip, dir };
   });
 
-  ipcMain.handle('card-game:status', async (_evt, payload = {}) => getCardGameStatus({ checkLatest: Boolean(payload?.checkLatest) }));
-
-  ipcMain.handle('card-game:install', async (_evt, { force = false } = {}) => {
-    try {
-      return await installOrUpdateCardGame({ force: Boolean(force) });
-    } catch (e) {
-      log.error('[Cards] install failed', e);
-      sendToRenderer('game:status', { state: 'error', gameId: 'cards', error: String(e?.message || e) });
-      return { ok: false, error: String(e?.message || e) };
-    }
+  ipcMain.handle('card-game:status', (event, payload) => {
+    if (!trustedLauncher(event)) throw new Error('Каталог доступен только из лаунчера');
+    return cards.status(Boolean(payload?.checkLatest), Boolean(payload?.force));
   });
-
-  ipcMain.handle('card-game:open', async (_evt, { forceUpdate = false } = {}) => {
+  ipcMain.handle('card-game:action', async (event, action) => {
+    if (!trustedLauncher(event)) throw new Error('Действие доступно только из лаунчера');
     try {
-      return await openCardGame({ forceUpdate: Boolean(forceUpdate) });
-    } catch (e) {
-      log.error('[Cards] launch failed', e);
-      sendToRenderer('game:status', { state: 'error', gameId: 'cards', error: String(e?.message || e) });
-      return { ok: false, error: String(e?.message || e) };
+      if (action === 'install' || action === 'repair') return await cards.install({ repair: action === 'repair' });
+      if (action === 'cancel') { cards.cancel(); return { ok: true }; }
+      if (action === 'pause') return { ok: cards.pause() };
+      if (action === 'resume') return { ok: cards.resume() };
+      if (action === 'verify') return await cards.verify();
+      if (action === 'rollback') return await cards.rollback();
+      if (action === 'choose') {
+        const { canceled, filePaths } = await parentedDialogs.showOpenDialog(mainWin, { title: 'Папка для новой установки Fraktum TCG',
+          properties: ['openDirectory','createDirectory'] });
+        if (!canceled && filePaths[0]) await cards.setRoot(filePaths[0]);
+        return { ok: !canceled, canceled };
+      }
+      if (action === 'remove') {
+        if (cardGameWindow) throw new Error('Закройте окно игры перед удалением');
+        const { response } = await parentedDialogs.showMessageBox(mainWin, { type: 'question',
+          message: 'Удалить установленные сборки Fraktum TCG?', detail: 'Профиль и настройки игры сохранятся.',
+          buttons: ['Отмена', 'Удалить'], defaultId: 0, cancelId: 0 });
+        if (response !== 1) return { canceled: true };
+        const removed = await cards.remove();
+        await fs.promises.rm(cardGameExtractDir, { recursive: true, force: true });
+        return removed;
+      }
+      throw new Error('Неизвестная операция игры');
+    } catch (error) {
+      return { ok: false, error: error.message };
     }
   });
 
@@ -1087,6 +902,17 @@ function setupIpc() {
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
     await shell.openExternal(url);
     return true;
+  });
+
+  let connectionCheck;
+  ipcMain.handle('launcher:diagnose-servers', (event) => {
+    if (!mainWin || event.sender !== mainWin.webContents ||
+        event.senderFrame !== mainWin.webContents.mainFrame ||
+        event.senderFrame.url !== pathToFileURL(path.join(__dirname, 'index.html')).href) {
+      throw new Error('Недоступно вне настроек лаунчера');
+    }
+    connectionCheck ||= diagnoseServers(getLauncherConfig().fhub).finally(() => { connectionCheck = undefined; });
+    return connectionCheck;
   });
 
   ipcMain.handle('get-platform', () => process.platform);
@@ -1102,9 +928,22 @@ function setupIpc() {
   });
   ipcMain.handle('user-data-path', () => app.getPath('userData'));
 
-  ipcMain.handle('update:check', async () => {
+  ipcMain.handle('update:beta-status', (event) => trustedLauncher(event) && isPublicBeta
+    ? { ...betaUpdateStatus || { state: betaUpdates ? 'none' : 'disabled' }, currentVersion: app.getVersion() } : null);
+  ipcMain.handle('update:check', async (event) => {
+    if (!trustedLauncher(event)) return { ok: false };
+    if (isPublicBeta) {
+      await betaUpdates?.check();
+      return { ok: Boolean(betaUpdates) };
+    }
     if (!app.isPackaged) return { ok: false, dev: true, message: 'Auto-update доступен только в собранной версии.' };
     return safeCheckForUpdates();
+  });
+  ipcMain.handle('update:beta-action', (event, action) => {
+    if (!trustedLauncher(event) || !isPublicBeta || !betaUpdates) return;
+    if (action === 'download') return betaUpdates.download();
+    if (action === 'defer') return betaUpdates.defer();
+    if (action === 'install') return betaUpdates.install();
   });
 
   ipcMain.handle('update:quitAndInstall', () => {
@@ -1119,7 +958,7 @@ function setupIpc() {
   });
 }
 
-app.setAppUserModelId('com.fraktum.launcher');
+app.setAppUserModelId(isPublicBeta ? 'com.fraktum.launcher.publicbeta' : 'com.fraktum.launcher');
 
 app.whenReady().then(() => {
   fs.mkdirSync(savesDir, { recursive: true });
@@ -1134,10 +973,10 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  cards.cancel();
   if (cardGameServer) {
     try { cardGameServer.close(); } catch (_e) {}
     cardGameServer = null;
-    cardGameServerUrl = null;
   }
 });
 

@@ -1,0 +1,43 @@
+name: Launcher 1.5 client acceptance
+
+on:
+  push:
+    branches: ['release/1.5.0-client']
+  pull_request:
+    branches: [main]
+    paths: ['fhub/**', 'distribution/**', 'tests/**', 'package*.json', 'main.js', 'preload.js', 'index.html', 'launcher*.css', 'electron-builder.beta.cjs', '.github/workflows/launcher-client-acceptance.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  windows-client:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Run desktop client tests
+        run: node --test tests/beta-updates.test.cjs tests/distribution.test.cjs tests/fhub-comms.test.cjs tests/fhub-sheets.test.cjs tests/fhub-task-import.test.cjs tests/fhub.test.cjs tests/launcher-dialogs.test.cjs
+      - run: npm run build:live
+      - name: Build unsigned Public Beta acceptance installer (no publication)
+        run: npx --no-install electron-builder --config electron-builder.beta.cjs --win --x64 --publish never
+      - name: Verify packaged version and update policy
+        shell: bash
+        run: |
+          node -e "const a=require('@electron/asar'),p=JSON.parse(a.extractFile('dist-beta/win-unpacked/resources/app.asar','package.json'));if(p.version!==require('./package.json').version||p.fraktumPublicBeta!==true||p.fraktumBetaPublisher||p.fraktumBetaFeed)throw Error('Incorrect acceptance configuration')"
+          mkdir -p acceptance
+          cp dist-beta/Fraktum-Launcher-Setup-*.exe acceptance/
+          (cd acceptance && sha256sum ./*.exe > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fraktum-Launcher-1.5.0-Windows-acceptance
+          path: acceptance/
+          if-no-files-found: error
+          retention-days: 7

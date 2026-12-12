@@ -1,0 +1,210 @@
+/* FHub workspace surfaces and navigation */
+#fhubWorkspace {
+  --fh-surface: #151f2d;
+  --fh-raised: #192638;
+  --fh-line: #2b3a4d;
+  --fh-accent: #8bd1fa;
+}
+.fh-shell { grid-template-columns: 174px minmax(0, 1fr) }
+.fh-nav { gap: 12px; padding: 12px 8px; scrollbar-width: thin }
+.fh-nav-group { display: grid; align-content: start; gap: 2px; min-width: 0 }
+.fh-nav-caption {
+  padding: 3px 8px 4px; color: var(--fh-muted); font-size: 10px; font-weight: 700;
+  letter-spacing: .06em; text-transform: uppercase; line-height: 1.4
+}
+.fh-nav-item { position: relative; min-height: 34px; padding-inline: 8px }
+.fh-nav-item.selected::before {
+  content: ''; position: absolute; inset: 7px auto 7px 0; width: 2px;
+  border-radius: 2px; background: var(--fh-accent)
+}
+.fh-top { min-height: 56px }
+.fh-content > .fh-stack, .fh-content > .fh-pane { max-width: 1600px; margin-inline: auto }
+.fh-content > .fh-stack > :is(h2,.fh-heading) { margin-bottom: 4px }
+.fh-heading h2 { font-size: clamp(20px, 2vw, 25px) !important }
+.fh-pane > h3 { letter-spacing: -.012em; color: var(--fh-text) }
+.fh-member { padding-block: 4px }
+.fh-empty { background: #111a26; border-color: #3a4a60; border-radius: 12px }
+.fh-external { display: inline-flex; align-items: center; text-decoration: none }
+#fhubWorkspace .fh-external.primary { color: #071724 }
+.fh-source-tabs {
+  display: inline-flex; gap: 4px; padding: 3px; border: 1px solid var(--fh-line);
+  border-radius: 10px; background: #101926
+}
+.fh-source-tabs button { white-space: normal }
+.fh-sheet {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start;
+  gap: 12px; padding: 14px; min-width: 0
+}
+.fh-sheet > .fh-row { grid-column: 1 / -1 }
+.fh-sheet-icon {
+  display: grid; place-items: center; inline-size: 36px; block-size: 36px;
+  background: #1c3d38; color: #9de7ba; border-radius: 8px; font-size: 21px
+}
+.fh-sheet .fh-stack { gap: 2px }
+@container fhub (max-width: 600px) {
+  .fh-shell { grid-template-columns: minmax(0, 1fr) }
+  .fh-nav { gap: 9px; padding: 6px 8px }
+  .fh-nav-group { display: flex; flex: 0 0 auto; align-items: center }
+  .fh-nav-group + .fh-nav-group { border-inline-start: 1px solid var(--fh-line); padding-inline-start: 7px }
+  .fh-nav-caption { display: none }
+}
+
+/* Repositories: stable tree, folder listing and readable code */
+.fh-git-toolbar { padding: 10px 12px }
+.fh-git-identity { flex: 1 1 190px; min-width: 0; display: grid; gap: 2px }
+.fh-git-identity strong { font-size: 16px; overflow-wrap: anywhere }
+.fh-git-branch { color: var(--fh-muted); font-size: 12px }
+.fh-git-grid { gap: 10px }
+.fh-git-pane { padding: 9px; border-radius: 12px }
+.fh-git-grid > section { background: #111925 }
+.fh-git-tree-label { color: var(--fh-muted); margin: 3px 2px !important }
+.fh-git-search { display: flex; flex-wrap: wrap; gap: 5px }
+.fh-git-search input { width: 100%; min-height: 32px }
+.fh-git-tools { min-width: 0 }
+.fh-git-tools summary { padding: 5px 8px; color: var(--fh-muted); border-radius: 6px }
+.fh-git-tools summary:hover { background: #22334a; color: var(--fh-text) }
+.fh-git-tools > .fh-stack { margin-top: 5px }
+.fh-git-tree .fh-stack { gap: 4px }
+.fh-git-tree .fh-list > li { border: 0; padding-block: 1px }
+.fh-git-tree-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: 2px }
+.fh-git-disclosure, .fh-git-file-button {
+  background: none; border: 1px solid transparent; text-align: left; color: var(--fh-text);
+  border-radius: 6px; min-width: 0; min-height: 28px
+}
+.fh-git-disclosure { text-align: center; padding: 0; color: var(--fh-muted) }
+.fh-git-file-button { display: inline-flex; align-items: center; gap: 7px; padding: 3px 6px; max-width: 100% }
+.fh-git-file-button span:last-child { overflow-wrap: anywhere; min-width: 0 }
+.fh-git-file-icon { flex: 0 0 12px; color: var(--fh-accent); text-align: center }
+.fh-git-file-button[aria-current], .fh-git-file-button:hover, .fh-git-disclosure:hover { background: #20364c; border-color: #3a5771 }
+.fh-git-children { margin-inline-start: 10px; padding-inline-start: 6px }
+.fh-git-tabs, .fh-git-breadcrumb { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; min-width: 0 }
+.fh-git-tabs { padding-bottom: 4px; border-bottom: 1px solid var(--fh-line) }
+.fh-git-tab {
+  background: transparent; padding: 5px 8px; border: 1px solid transparent; border-radius: 7px;
+  color: var(--fh-muted); min-height: 31px
+}
+.fh-git-tab:hover, .fh-git-tab[aria-current] { background: #21374d; color: var(--fh-text); border-color: #3a5771 }
+.fh-git-breadcrumb { color: var(--fh-muted); padding: 0 2px; overflow-wrap: anywhere }
+.fh-git-breadcrumb [aria-current] { color: var(--fh-text); font-weight: 650; min-width: 0 }
+.fh-git-slash { opacity: .8 }
+.fh-git-last-change { border-block: 1px solid var(--fh-line); padding: 6px 2px }
+.fh-git-last-change > .fh-stack { gap: 3px }
+.fh-git-directory { border: 1px solid var(--fh-line); border-radius: 9px; overflow: hidden }
+.fh-git-last { background: #19283a; padding: 8px 11px }
+.fh-git-last .fh-stack { gap: 4px }
+.fh-git-directory-head, .fh-git-directory-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center;
+  padding: 3px 8px; border-top: 1px solid var(--fh-line)
+}
+.fh-git-directory-head { color: var(--fh-muted); padding-block: 6px; font-size: 12px }
+.fh-git-directory-row:hover { background: #152337 }
+.fh-git-empty { padding: 9px }
+.fh-git-wrap { margin-inline-start: auto; color: var(--fh-muted); font-size: 12px }
+.fh-git-code {
+  min-width: 0; max-height: min(52vh, 570px); overflow: auto; border-radius: 8px;
+  font: 13px/1.6 'Cascadia Code', 'IBM Plex Mono', Consolas, monospace; tab-size: 4;
+  overscroll-behavior: contain
+}
+.fh-git-line { grid-template-columns: 48px max-content; gap: 12px; padding-right: 12px }
+.fh-git-line:hover { background: #152133 }
+.fh-git-line .line-number {
+  position: sticky; left: 0; z-index: 1; background: #101927;
+  font-variant-numeric: tabular-nums; padding-right: 7px
+}
+.fh-git-line code { color: #e4edf8 }
+.fh-git-code.wrap .fh-git-line { grid-template-columns: 48px minmax(0, 1fr) }
+.fh-git-code.wrap code { white-space: pre-wrap; overflow-wrap: anywhere }
+.fh-git-status { padding: 4px 0 }
+@container github-workspace (max-width: 455px) {
+  .fh-git-grid > :first-child { max-height: 260px }
+}
+
+/* Tasks: scan by status, priority, owner and due date */
+.fh-task-search, .fh-task-filters { padding: 8px; background: #121b28; border-radius: 9px; border: 1px solid var(--fh-line) }
+.fh-task-search { min-height: 49px }
+.fh-task-filters { gap: 7px; margin-top: -6px }
+.fh-task-filters label { min-width: 0 }
+.fh-board { gap: 9px }
+.fh-lane { padding: 8px; min-height: 164px }
+.fh-lane > header { align-items: center; padding-bottom: 4px }
+.fh-lane[aria-busy=true] { border-color: #5d8aa6 }
+.fh-task { padding: 8px; gap: 6px; background: #192638 }
+.fh-task-title { font-weight: 670; line-height: 1.32; text-align: left }
+.fh-task-project { color: var(--fh-muted); font-size: 11px; overflow-wrap: anywhere }
+.fh-task-meta { border-top: 1px solid var(--fh-line); padding-top: 5px; justify-content: space-between }
+.fh-task-details { border: 1px solid var(--fh-line); background: #121b28; border-radius: 8px; min-width: 0 }
+.fh-task-details > summary { padding: 9px; font-weight: 640 }
+.fh-task-details > .fh-stack { padding: 0 9px 10px }
+@container (max-width: 380px) {
+  .fh-board { grid-template-columns: minmax(0, 1fr) }
+}
+
+/* Media controls remain visible and keep their DOM identity. */
+.fh-call-shell {
+  --fh-line: #304357; --fh-raised: #1d2c3e; --fh-text: #e9f1fb; --fh-muted: #a7b9cd; --fh-accent: #8bd1fa;
+  font-family: system-ui, sans-serif;
+}
+.fh-call-panel { padding: clamp(10px, 2vw, 24px); gap: 9px; border-radius: 16px; background: #111a27 }
+.fh-call-bar { justify-content: flex-end; border-bottom: 1px solid var(--fh-line); padding: 0 0 10px; gap: 6px }
+.fh-call-bar > .fh-stack { margin-inline-end: auto; gap: 4px }
+.fh-call-bar h2 { margin: 0; font-size: clamp(18px, 3vw, 24px); overflow-wrap: anywhere }
+.fh-call-connection { color: var(--fh-muted); font-size: 12px }
+.fh-call-bar :is(.fh-call-connection + span), .fh-call-mini span { font-variant-numeric: tabular-nums }
+.fh-call-person { border-color: #31465c; border-radius: 12px }
+.fh-call-person-label { padding: 8px 10px }
+.fh-call-notice:empty { display: none }
+.fh-call-notice { padding: 6px 9px; border-radius: 7px; background: #352b23; border: 1px solid #63503c }
+.fh-call-actions { display: flex; align-items: stretch; justify-content: space-between; gap: 8px 14px; padding: 9px 0 0 }
+.fh-call-media, .fh-call-extra { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
+.fh-media-control {
+  display: grid; grid-template-columns: 16px auto; gap: 0 7px; align-items: center; text-align: left;
+  min-height: 51px; padding: 5px 9px; border: 1px solid var(--fh-line); border-radius: 9px;
+  background: #142031; color: var(--fh-text); cursor: pointer; min-width: 103px
+}
+.fh-media-icon { grid-row: span 2; text-align: center; font-size: 14px }
+.fh-media-title { font-size: 12px; font-weight: 680 }
+.fh-media-state { color: var(--fh-muted); font-size: 10px }
+.fh-media-control[data-state=on] { background: #173c3d; border-color: #377271 }
+.fh-media-control[data-state=on] .fh-media-state, .fh-media-control[data-state=on] .fh-media-icon { color: #a0e8cf }
+.fh-media-control[data-state=error] { border-color: #9d5762; background: #392733 }
+.fh-media-control[data-state=error] .fh-media-state { color: #ffbdc7 }
+.fh-media-control:not(:disabled):hover { filter: brightness(1.16); border-color: #6592b0 }
+.fh-media-control:active { transform: translateY(1px) }
+.fh-media-control[aria-busy=true]::before { display: none }
+.fh-media-control[aria-busy=true] .fh-media-icon { animation: fh-call-wait 720ms linear infinite }
+@keyframes fh-call-wait { 50% { opacity: .25 } }
+.fh-call-end { background: #713745; border-color: #945465; color: #fff0f2 }
+.fh-call-end:hover { background: #8e4557; border-color: #b36173 }
+.fh-call-mini [aria-pressed=true] { background: #173c3d; border-color: #377271 }
+.fh-call-picker { border-radius: 12px; bottom: clamp(75px, 18%, 135px) }
+@media (max-width: 660px) {
+  .fh-call-panel { inset: 2vh 2vw }
+  .fh-call-actions { display: grid }
+  .fh-media-control { min-width: 90px; padding-inline: 5px }
+  .fh-call-picker { bottom: min(165px, 28vh) }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.fh-git-file-button,.fh-git-disclosure,.fh-git-tab,.fh-media-control,.fh-sheet,.fh-lane) {
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease
+  }
+  :is(.fh-task-details,.fh-git-tools)[open] > .fh-stack, .fh-call-picker, .fh-call-panel:not([hidden]), .fh-call-mini:not([hidden]) {
+    animation: launcher-fade-in 155ms ease-out
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fh-media-control[aria-busy=true] .fh-media-icon { animation: none }
+}
+
+.fh-task-import textarea { width: 100%; resize: vertical }
+.fh-task-import > .fh-label textarea { min-height: 120px; font-family: ui-monospace, Consolas, monospace }
+.fh-import-summary { min-height: 1.4em }
+.fh-import-summary:empty { display: none }
+.fh-import-card summary strong { margin-inline-end: 10px; overflow-wrap: anywhere }
+.fh-import-state { font-size: 12px; color: var(--fh-muted) }
+.fh-import-card[data-state=saved] .fh-import-state { color: #a0e8cf }
+.fh-import-card[data-state=warning] .fh-import-state, .fh-import-messages { color: #ffcd9b }
+.fh-import-messages { margin: 0; padding-inline-start: 22px; overflow-wrap: anywhere }
+.fh-import-messages[hidden] { display: none }
+@media (prefers-reduced-motion: no-preference) {
+  .fh-import-preview > .fh-import-card { animation: launcher-fade-in 155ms ease-out }
+}
