@@ -24,7 +24,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Run desktop client tests
-        run: node --test tests/beta-updates.test.cjs tests/distribution.test.cjs tests/fhub-comms.test.cjs tests/fhub-sheets.test.cjs tests/fhub-task-import.test.cjs tests/fhub.test.cjs tests/launcher-dialogs.test.cjs
+        run: node --test tests/beta-updates.test.cjs tests/distribution.test.cjs tests/fhub-comms.test.cjs tests/fhub-sheets.test.cjs tests/fhub-task-import.test.cjs tests/fhub.test.cjs tests/launcher-dialogs.test.cjs tests/game-auth.test.cjs
       - run: npm run build:live
       - name: Build unsigned Public Beta acceptance installer (no publication)
         run: npx --no-install electron-builder --config electron-builder.beta.cjs --win --x64 --publish never
@@ -41,3 +41,34 @@ jobs:
           path: acceptance/
           if-no-files-found: error
           retention-days: 7
+      - name: Check out the paired TCG candidate
+        if: github.event_name == 'pull_request' && github.head_ref == 'integration/tatnet-tcg-auth'
+        uses: actions/checkout@v4
+        with:
+          repository: sonor71/Fraktum-tcg-alfa
+          ref: 439bd532091c208b0a99cc71b4ecf9f836a29f6f
+          path: acceptance-tcg-source
+          persist-credentials: false
+      - name: Build the paired TCG candidate
+        if: github.event_name == 'pull_request' && github.head_ref == 'integration/tatnet-tcg-auth'
+        working-directory: acceptance-tcg-source
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+      - name: Verify the launcher and TCG pair in Electron
+        if: github.event_name == 'pull_request' && github.head_ref == 'integration/tatnet-tcg-auth'
+        timeout-minutes: 8
+        env:
+          FRAKTUM_SUPABASE_BACKEND: tatnet
+          FRAKTUM_TATNET_SUPABASE_PUBLISHABLE_KEY: sb_publishable_qa
+          FRAKTUM_QA_TCG_DIR: ${{ github.workspace }}/acceptance-tcg-source/dist
+          FRAKTUM_QA_SCRATCH: ${{ runner.temp }}
+        run: |
+          $stdout = Join-Path $env:RUNNER_TEMP 'tcg-electron-stdout.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'tcg-electron-stderr.log'
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $process = Start-Process -FilePath 'node_modules/electron/dist/electron.exe' -ArgumentList 'tests/tatnet-launcher-electron.cjs' -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout, $stderr
+          exit $process.ExitCode

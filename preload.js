@@ -164,7 +164,9 @@ async function getGameAccess() {
   if (!session?.access_token || !session.user?.id) return null;
   const { data, error } = await sb.auth.getUser(session.access_token);
   if (error || data.user?.id !== session.user.id) return null;
-  return { userId: data.user.id, accessToken: session.access_token, expiresAt: session.expires_at };
+  const current = await getSession();
+  if (current?.user?.id !== data.user.id || current.access_token !== session.access_token) return null;
+  return { userId: data.user.id, accessToken: current.access_token, expiresAt: current.expires_at };
 }
 
 async function getSessionUser() {

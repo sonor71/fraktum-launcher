@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeCredential, accountPartition, trustedGameFrame, supportsGameAuth } = require('../distribution/game-auth.cjs');
+const { normalizeCredential, accountPartition, gameStoragePartition, trustedGameFrame, supportsGameAuth } = require('../distribution/game-auth.cjs');
 const a = '11111111-1111-4111-8111-111111111111';
 const b = '22222222-2222-4222-8222-222222222222';
 const credential = () => ({userId:a, accessToken:'header.payload.signature', expiresAt: Math.floor(Date.now()/1000)+3600, refreshToken:'must-not-cross'});
@@ -36,4 +36,14 @@ test('developer, legacy and unmarked builds cannot obtain TatNet credentials', (
     assert.equal(supportsGameAuth(bad,{protocol:1}),false);
   }
   assert.equal(supportsGameAuth(record,{protocol:2}),false);
+});
+
+test('legacy saves keep their original partition and TatNet accounts remain isolated', () => {
+  const guest = 'persist:fraktum-tcg-offline';
+  const userA = { userId: '11111111-1111-4111-8111-111111111111' };
+  const userB = { userId: '22222222-2222-4222-8222-222222222222' };
+  assert.equal(gameStoragePartition(null, false), 'persist:fraktum-tcg');
+  assert.equal(gameStoragePartition(null, true), guest);
+  assert.notEqual(gameStoragePartition(userA, true), gameStoragePartition(userB, true));
+  assert.notEqual(gameStoragePartition(userA, true), guest);
 });

@@ -16,6 +16,11 @@ function accountPartition(userId) {
   return 'persist:fraktum-tcg-tatnet-' + userId.toLowerCase();
 }
 
+function gameStoragePartition(credential, isTatNet) {
+  if (credential) return accountPartition(credential.userId);
+  return isTatNet ? 'persist:fraktum-tcg-offline' : 'persist:fraktum-tcg';
+}
+
 function trustedGameFrame(event, gameWindow, origin) {
   if (!gameWindow || gameWindow.isDestroyed() || !origin ||
       event.sender !== gameWindow.webContents ||
@@ -33,4 +38,4 @@ function supportsGameAuth(record, marker) {
     Array.isArray(record.inventory) && record.inventory.some(([name]) => name === 'fraktum-auth-bridge.json');
 }
 
-module.exports = { normalizeCredential, accountPartition, trustedGameFrame, supportsGameAuth };
+module.exports = { normalizeCredential, accountPartition, gameStoragePartition, trustedGameFrame, supportsGameAuth };

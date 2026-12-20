@@ -18,7 +18,7 @@ const { games } = require('./distribution/catalog.cjs');
 const { createGameManager } = require('./distribution/manager.cjs');
 const { developerBuilds, visibleDeveloperBuilds } = require('./distribution/developer.cjs');
 const { verifyFiles } = require('./distribution/archive.cjs');
-const { normalizeCredential, accountPartition, trustedGameFrame, supportsGameAuth } = require('./distribution/game-auth.cjs');
+const { normalizeCredential, gameStoragePartition, trustedGameFrame, supportsGameAuth } = require('./distribution/game-auth.cjs');
 const parentedDialogs = launcherDialogs(dialog, () => BrowserWindow.getFocusedWindow());
 const isTatNet = resolveLauncherAuth().backend === 'tatnet';
 
@@ -637,6 +637,14 @@ function startCardGameServer(directory, allowedFiles) {
   });
 }
 
+function stopCardGameServer() {
+  if (!cardGameServer) return;
+  cardGameServer.close();
+  // Electron can reuse pooled loopback sockets when switching back to this partition.
+  cardGameServer.closeAllConnections();
+  cardGameServer = null;
+}
+
 async function getLauncherGameCredential(expectedUserId) {
   const launcher = mainWin;
   if (!isTatNet || !launcher || launcher.isDestroyed() ||
@@ -670,6 +678,8 @@ async function openCardGame(developerProject) {
     const wantsTatNet = isTatNet && record.channel !== 'developer';
     let credential;
     if (wantsTatNet) {
+      credential = await getLauncherGameCredential();
+      if (!credential) throw new Error('Войдите в Fraktum Launcher перед запуском игры.');
       // Only a managed public release with verified files can receive credentials.
       let marker;
       try {
@@ -680,14 +690,16 @@ async function openCardGame(developerProject) {
         throw new Error('Установите проверенную версию Fraktum TCG с поддержкой TatNet.');
       }
       if (!supportsGameAuth(record, marker)) throw new Error('Обновите Fraktum TCG для единого аккаунта.');
-      credential = await getLauncherGameCredential();
-      if (!credential) throw new Error('Войдите в Fraktum Launcher перед запуском игры.');
     }
     const url = await startCardGameServer(record.dir, credential ? new Set(record.inventory.map(([name]) => name)) : undefined);
     const loopback = new URL(url).origin;
+    if (credential && !await getLauncherGameCredential(credential.userId)) {
+      stopCardGameServer();
+      throw new Error('Сеанс изменился. Войдите в Fraktum Launcher и запустите игру снова.');
+    }
     cardGameWindow = new BrowserWindow({ width: 1280, height: 780, title: 'Fraktum TCG',
       webPreferences: {
-        partition: credential ? accountPartition(credential.userId) : 'persist:fraktum-tcg-offline',
+        partition: gameStoragePartition(credential, isTatNet),
         ...(credential ? { preload: path.join(__dirname, 'game-preload.cjs') } : {}),
         sandbox: true, contextIsolation: true, nodeIntegration: false,
         devTools: !app.isPackaged,
@@ -709,8 +721,7 @@ async function openCardGame(developerProject) {
       cardGameWindow = null;
       cardAuthContext = undefined;
       runningCardBuild = null;
-      cardGameServer?.close();
-      cardGameServer = null;
+      stopCardGameServer();
     });
     const launchUrl = new URL(url);
     launchUrl.searchParams.set('fraktumMode', credential ? 'tatnet' : 'offline');
