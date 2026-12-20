@@ -1,0 +1,82 @@
+name: Publish Launcher 1.5.1 Public Beta
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-launcher-1-5-1.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launcher-1-5-1-public
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'sonor71/fraktum-launcher' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: sonor71/fraktum-launcher
+      TESTED_SHA: 9cb328f5e076d419c76ab74e9fdbc214028c0289
+      RUN_ID: '50695242015'
+    steps:
+      - name: Verify the exact successful Windows acceptance and paired release
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > run.json
+          jq -e --arg sha "$TESTED_SHA" '.conclusion == "success" and .head_sha == $sha and .repository.full_name == "sonor71/fraktum-launcher"' run.json >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" > jobs.json
+          jq -e '.jobs[] | select(.name == "windows-client" and .conclusion == "success") | .steps[] | select(.name == "Verify the launcher and TCG pair in Electron" and .conclusion == "success")' jobs.json >/dev/null
+          gh api "repos/$GH_REPO/compare/$TESTED_SHA...$GITHUB_SHA" > compare.json
+          jq -e '(.status == "ahead" or .status == "identical") and ([.files[].filename] - [".github/workflows/publish-launcher-1-5-1.yml"] | length == 0)' compare.json >/dev/null
+          curl -fsS https://api.github.com/repos/sonor71/Fraktum-tcg-alfa/releases/tags/game-v0.1.64 > game.json
+          jq -e '.draft == false and .prerelease == false and .target_commitish == "8bf58766278074e624c06e46ec46a57ddf38a8a3" and (.assets | any(.name == "fraktum-game-v0.1.64.zip" and (.digest | test("^sha256:[a-f0-9]{64}$"))))' game.json >/dev/null
+      - name: Download and verify the tested installer
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts" > artifacts.json
+          jq -e '[.artifacts[] | select(.name == "Fraktum-Launcher-Windows-acceptance" and .expired == false)] | if length == 1 then .[0] else error("Expected one acceptance artifact") end' artifacts.json > artifact.json
+          id="$(jq -er '.id' artifact.json)"
+          digest="$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$")) | sub("^sha256:";"")' artifact.json)"
+          gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > acceptance.zip
+          echo "$digest  acceptance.zip" | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib, pathlib, re, zipfile
+          name = 'Fraktum-Launcher-Setup-1.5.1.exe'
+          with zipfile.ZipFile('acceptance.zip') as archive:
+              assert sorted(archive.namelist()) == sorted([name, 'SHA256SUMS'])
+              exe = archive.read(name)
+              checksum = archive.read('SHA256SUMS').decode('ascii').strip()
+          assert exe.startswith(b'MZ')
+          match = re.fullmatch(r'([a-f0-9]{64})\s+\*?(?:\./)?' + re.escape(name), checksum)
+          assert match and hashlib.sha256(exe).hexdigest() == match.group(1)
+          pathlib.Path(name).write_bytes(exe)
+          pathlib.Path('SHA256SUMS').write_text(match.group(1) + '  ' + name + '\n')
+          PY
+      - name: Publish latest public manual beta
+        run: |
+          set -euo pipefail
+          tag=launcher-1.5.1-beta
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          cat > notes.md <<'NOTES'
+          Fraktum Launcher 1.5.1 — Public Beta.
+
+          - Единый аккаунт TatNet при запуске FRAKTUM TCG.
+          - Отдельные локальные сохранения каждого аккаунта, без переноса старых карт и валюты.
+          - Проверки сборки Windows, клиентские тесты и совместный сценарий Electron успешно выполнены в CI.
+
+          Это открытая бета-версия, а не стабильный релиз. Установщик не подписан; автообновление отключено, установка вручную. Требуется TCG game-v0.1.64. Реальная авторизация на TatNet и серверная синхронизация прогресса требуют отдельной приёмки.
+          NOTES
+          printf '\nПроверенная сборка: https://github.com/sonor71/fraktum-launcher/actions/runs/%s\n' "$RUN_ID" >> notes.md
+          gh release create "$tag" Fraktum-Launcher-Setup-1.5.1.exe SHA256SUMS --target "$TESTED_SHA" --title "Fraktum Launcher 1.5.1 Public Beta" --notes-file notes.md --latest
+          gh release view "$tag" --json url,isPrerelease,isDraft,assets

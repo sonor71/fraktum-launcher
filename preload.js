@@ -11,75 +11,6 @@ let supabase = null;
 const { resolveLauncherAuth } = require('./fhub/launcher-auth.cjs');
 const { backend, url: SUPABASE_URL, key: SUPABASE_PUBLIC_KEY } = resolveLauncherAuth();
 
-function getSupabaseProjectRef() {
-  try {
-    return new URL(SUPABASE_URL).hostname.split('.')[0] || '';
-  } catch (_e) {
-    return '';
-  }
-}
-
-function normalizeHandoffSession(value) {
-  if (!value || typeof value !== 'object') return null;
-  const source = value.session && typeof value.session === 'object' ? value.session : value;
-  if (!source.access_token || !source.refresh_token) return null;
-
-  const expiresAt = Number(source.expires_at || 0) || Math.floor(Date.now() / 1000) + 3600;
-  return {
-    access_token: String(source.access_token),
-    refresh_token: String(source.refresh_token),
-    expires_at: expiresAt,
-    expires_in: Math.max(0, expiresAt - Math.floor(Date.now() / 1000)),
-    token_type: source.token_type || 'bearer',
-    user: source.user || null,
-  };
-}
-
-function readLauncherSessionFromLocation() {
-  try {
-    const params = new URLSearchParams(window.location.search || '');
-    const encoded = params.get('fraktumSession');
-    if (!encoded) return null;
-
-    const json = Buffer.from(String(encoded), 'base64url').toString('utf8');
-    return normalizeHandoffSession(JSON.parse(json));
-  } catch (error) {
-    console.warn('[FRAKTUM] Failed to read launcher auth handoff:', String(error?.message || error));
-    return null;
-  }
-}
-
-function persistLauncherSessionForGame(session) {
-  const normalized = normalizeHandoffSession(session);
-  if (!normalized) return false;
-
-  try {
-    const projectRef = getSupabaseProjectRef();
-    const keys = [
-      projectRef ? `sb-${projectRef}-auth-token` : '',
-      'fraktum.launcher.auth-session',
-    ].filter(Boolean);
-
-    const payload = JSON.stringify(normalized);
-    for (const key of keys) {
-      window.localStorage?.setItem(key, payload);
-    }
-
-    window.sessionStorage?.setItem('fraktum.launcher.auth-session', payload);
-    window.__FRAKTUM_LAUNCHER_AUTH__ = normalized;
-
-    console.info('[FRAKTUM] Launcher auth handoff persisted for game');
-    return true;
-  } catch (error) {
-    console.warn('[FRAKTUM] Failed to persist launcher auth handoff:', String(error?.message || error));
-    return false;
-  }
-}
-
-// This preload is also used for the downloaded card game window.
-// Persist the launcher Supabase session before the game bundle starts.
-if (backend === 'legacy') persistLauncherSessionForGame(readLauncherSessionFromLocation());
-
 try {
   ({ createClient: createClientMaybe } = require('@supabase/supabase-js'));
 } catch (_e) {
@@ -209,6 +140,12 @@ async function ensureClient() {
     },
   });
 
+  // Main verifies this sender is the launcher frame and closes the user's TCG
+  // window on sign-out/account switch. Never send tokens in this event.
+  supabase.auth.onAuthStateChange((_event, session) => {
+    ipcRenderer.send('cards:launcher-user-changed', session?.user?.id || null);
+  });
+
   return supabase;
 }
 
@@ -217,6 +154,19 @@ async function getSession() {
   const { data, error } = await sb.auth.getSession();
   if (error) throw error;
   return data.session || null;
+}
+
+// The launcher retains ownership of refresh; the TCG gets only a short-lived access token.
+async function getGameAccess() {
+  if (backend !== 'tatnet') return null;
+  const sb = await ensureClient();
+  const session = await getSession();
+  if (!session?.access_token || !session.user?.id) return null;
+  const { data, error } = await sb.auth.getUser(session.access_token);
+  if (error || data.user?.id !== session.user.id) return null;
+  const current = await getSession();
+  if (current?.user?.id !== data.user.id || current.access_token !== session.access_token) return null;
+  return { userId: data.user.id, accessToken: current.access_token, expiresAt: current.expires_at };
 }
 
 async function getSessionUser() {
@@ -835,7 +785,7 @@ const launcherApi = Object.freeze({
   getExe: () => ipcRenderer.invoke('get-exe'),
   runGame: (payload) => ipcRenderer.invoke('run-game', payload),
   getAuthSession: getSession,
-  getLauncherHandoffSession: () => Promise.resolve(normalizeHandoffSession(window.__FRAKTUM_LAUNCHER_AUTH__ || null)),
+  getGameAccess,
   getCardGameStatus: (payload) => ipcRenderer.invoke('card-game:status', payload),
   cardGameAction: (action) => ipcRenderer.invoke('card-game:action', action),
   saveUpload: (payload) => ipcRenderer.invoke('save-upload', payload),
@@ -919,7 +869,7 @@ contextBridge.exposeInMainWorld('launcher', launcherApi);
 contextBridge.exposeInMainWorld('api', launcherApi);
 contextBridge.exposeInMainWorld('sb', sbApi);
 
-// Card-game windows share this preload. The main process also verifies the exact frame.
+// Main process verifies the exact launcher frame.
 if (window.location.protocol === 'file:' && !window.location.search) {
   contextBridge.exposeInMainWorld('fhub', Object.freeze({
     async connect() {

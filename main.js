@@ -17,6 +17,8 @@ const { launcherDialogs } = require('./launcher-dialogs.cjs');
 const { games } = require('./distribution/catalog.cjs');
 const { createGameManager } = require('./distribution/manager.cjs');
 const { developerBuilds, visibleDeveloperBuilds } = require('./distribution/developer.cjs');
+const { verifyFiles } = require('./distribution/archive.cjs');
+const { normalizeCredential, gameStoragePartition, trustedGameFrame, supportsGameAuth } = require('./distribution/game-auth.cjs');
 const parentedDialogs = launcherDialogs(dialog, () => BrowserWindow.getFocusedWindow());
 const isTatNet = resolveLauncherAuth().backend === 'tatnet';
 
@@ -103,6 +105,7 @@ const launcherUrl = pathToFileURL(path.join(__dirname, 'index.html')).href;
 let cardGameServer;
 let cardGameWindow;
 let runningCardBuild;
+let cardAuthContext;
 const cards = createGameManager({
   game: games.cards, userDir, defaultRoot: path.join(gamesDir, games.cards.id),
   emit: (channel, payload) => sendToRenderer(channel, { gameId: 'cards', ...payload }),
@@ -298,9 +301,15 @@ function createWindow() {
   });
 
   mainWin.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) fhub?.clear();
+    if (isMainFrame && !isInPlace) {
+      fhub?.clear();
+      if (cardAuthContext) cardGameWindow?.close();
+    }
   });
-  mainWin.once('closed', () => fhub?.clear());
+  mainWin.once('closed', () => {
+    fhub?.clear();
+    if (cardAuthContext) cardGameWindow?.close();
+  });
   mainWin.loadFile(path.join(__dirname, 'index.html'));
   mainWin.once('ready-to-show', () => {
     try {
@@ -566,7 +575,7 @@ const MIME_TYPES = {
   '.wasm': 'application/wasm',
 };
 
-function serveStaticFile(rootDir, req, res) {
+function serveStaticFile(rootDir, req, res, allowedFiles) {
   try {
     const requestUrl = new URL(req.url || '/', 'http://127.0.0.1');
     let pathname = decodeURIComponent(requestUrl.pathname || '/');
@@ -591,11 +600,16 @@ function serveStaticFile(rootDir, req, res) {
       return;
     }
 
+    if (allowedFiles && !allowedFiles.has(path.relative(root, filePath).split(path.sep).join('/'))) {
+      res.writeHead(404); res.end(); return;
+    }
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
     });
     fs.createReadStream(filePath).pipe(res);
   } catch (error) {
@@ -604,7 +618,7 @@ function serveStaticFile(rootDir, req, res) {
   }
 }
 
-function startCardGameServer(directory) {
+function startCardGameServer(directory, allowedFiles) {
   const port = getCfg().cardGameLocalPort;
   const previous = Number.isInteger(port) && port > 1024 && port <= 65535 ? port : 0;
   return new Promise((resolve, reject) => {
@@ -612,7 +626,7 @@ function startCardGameServer(directory) {
       if (request.headers.host !== '127.0.0.1:' + server.address()?.port || !['GET','HEAD'].includes(request.method)) {
         response.writeHead(403); response.end(); return;
       }
-      serveStaticFile(directory, request, response);
+      serveStaticFile(directory, request, response, allowedFiles);
     });
     server.on('error', error => reject(error));
     server.listen(previous, '127.0.0.1', () => {
@@ -623,91 +637,27 @@ function startCardGameServer(directory) {
   });
 }
 
-async function getLauncherSupabaseSessionForGame() {
-  if (isTatNet) return null; // The downloaded TCG still uses its own Auth project.
-  if (!mainWin || mainWin.isDestroyed()) return null;
+function stopCardGameServer() {
+  if (!cardGameServer) return;
+  cardGameServer.close();
+  // Electron can reuse pooled loopback sockets when switching back to this partition.
+  cardGameServer.closeAllConnections();
+  cardGameServer = null;
+}
 
+async function getLauncherGameCredential(expectedUserId) {
+  const launcher = mainWin;
+  if (!isTatNet || !launcher || launcher.isDestroyed() ||
+      launcher.webContents.mainFrame.url !== launcherUrl) return null;
   try {
-    // Executed while the launcher page is still loaded. It tries the public
-    // launcher Supabase bridge first, then falls back to the renderer localStorage.
-    // This keeps the user's custom launcher UI intact and avoids relying on a
-    // single API method name.
-    const session = await mainWin.webContents.executeJavaScript(`
-      (async () => {
-        const normalize = (value) => {
-          if (!value || typeof value !== 'object') return null;
-          const source = value.session && typeof value.session === 'object' ? value.session : value;
-          if (!source.access_token || !source.refresh_token) return null;
-          return {
-            access_token: source.access_token,
-            refresh_token: source.refresh_token,
-            expires_at: source.expires_at || null,
-            expires_in: source.expires_in || null,
-            token_type: source.token_type || 'bearer',
-            user: source.user || null
-          };
-        };
-
-        try {
-          const fromLauncher = await window.launcher?.getAuthSession?.();
-          const normalizedLauncher = normalize(fromLauncher);
-          if (normalizedLauncher) return normalizedLauncher;
-        } catch (_e) {}
-
-        try {
-          const fromSb = await window.sb?.getSession?.();
-          const normalizedSb = normalize(fromSb);
-          if (normalizedSb) return normalizedSb;
-        } catch (_e) {}
-
-        try {
-          for (const key of Object.keys(window.localStorage || {})) {
-            if (!/^sb-.+-auth-token$/.test(key)) continue;
-            const parsed = JSON.parse(localStorage.getItem(key) || 'null');
-            const normalized = normalize(parsed);
-            if (normalized) return normalized;
-          }
-        } catch (_e) {}
-
-        return null;
-      })()
-    `, true);
-
-    return session && session.access_token && session.refresh_token ? session : null;
-  } catch (error) {
-    log.warn('[Auth] launcher session handoff failed:', String(error?.message || error));
+    const value = await launcher.webContents.executeJavaScript(
+      'window.launcher.getGameAccess()', false);
+    if (mainWin !== launcher || launcher.isDestroyed() ||
+        launcher.webContents.mainFrame.url !== launcherUrl) return null;
+    return normalizeCredential(value, expectedUserId);
+  } catch {
     return null;
   }
-}
-
-function encodeSessionForGame(session) {
-  if (!session || !session.access_token || !session.refresh_token) return '';
-  try {
-    return Buffer.from(JSON.stringify({
-      access_token: session.access_token,
-      refresh_token: session.refresh_token,
-      expires_at: session.expires_at || null,
-      token_type: session.token_type || 'bearer',
-      user: session.user || null,
-    }), 'utf8').toString('base64url');
-  } catch (_e) {
-    return '';
-  }
-}
-
-function appendGameLaunchParams(baseUrl, { session, source = 'launcher' } = {}) {
-  const url = new URL(baseUrl);
-  url.searchParams.set('fraktumSource', source);
-
-  const encodedSession = encodeSessionForGame(session);
-  if (encodedSession) {
-    url.searchParams.set('fraktumSession', encodedSession);
-    url.searchParams.set('fraktumAuth', 'launcher');
-  }
-
-  // HashRouter still starts at /, but query params remain readable by the game.
-  if (!url.hash) url.hash = '#/';
-  return url.toString();
 }
 
 let openingCards;
@@ -725,10 +675,36 @@ async function openCardGame(developerProject) {
       cardGameWindow.focus();
       return { ok: true };
     }
-    const url = await startCardGameServer(record.dir);
+    const wantsTatNet = isTatNet && record.channel !== 'developer';
+    let credential;
+    if (wantsTatNet) {
+      credential = await getLauncherGameCredential();
+      if (!credential) throw new Error('Войдите в Fraktum Launcher перед запуском игры.');
+      // Only a managed public release with verified files can receive credentials.
+      let marker;
+      try {
+        if (record.channel !== 'public-beta' || !record.inventory) throw new Error('unmanaged');
+        await verifyFiles(record.dir, record.inventory);
+        marker = JSON.parse(fs.readFileSync(path.join(record.dir, 'fraktum-auth-bridge.json'), 'utf8'));
+      } catch {
+        throw new Error('Установите проверенную версию Fraktum TCG с поддержкой TatNet.');
+      }
+      if (!supportsGameAuth(record, marker)) throw new Error('Обновите Fraktum TCG для единого аккаунта.');
+    }
+    const url = await startCardGameServer(record.dir, credential ? new Set(record.inventory.map(([name]) => name)) : undefined);
     const loopback = new URL(url).origin;
+    if (credential && !await getLauncherGameCredential(credential.userId)) {
+      stopCardGameServer();
+      throw new Error('Сеанс изменился. Войдите в Fraktum Launcher и запустите игру снова.');
+    }
     cardGameWindow = new BrowserWindow({ width: 1280, height: 780, title: 'Fraktum TCG',
-      webPreferences: { partition: 'persist:fraktum-tcg', sandbox: true, contextIsolation: true, nodeIntegration: false } });
+      webPreferences: {
+        partition: gameStoragePartition(credential, isTatNet),
+        ...(credential ? { preload: path.join(__dirname, 'game-preload.cjs') } : {}),
+        sandbox: true, contextIsolation: true, nodeIntegration: false,
+        devTools: !app.isPackaged,
+      } });
+    cardAuthContext = credential ? { userId: credential.userId, origin: loopback } : undefined;
     runningCardBuild = record.dir;
     cardGameWindow.webContents.setWindowOpenHandler(({ url: target }) => {
       if (/^https:\/\//i.test(target)) void shell.openExternal(target);
@@ -743,12 +719,14 @@ async function openCardGame(developerProject) {
     cardGameWindow.webContents.session.setPermissionCheckHandler(() => false);
     cardGameWindow.once('closed', () => {
       cardGameWindow = null;
+      cardAuthContext = undefined;
       runningCardBuild = null;
-      cardGameServer?.close();
-      cardGameServer = null;
+      stopCardGameServer();
     });
-    const launcherSession = record.channel === 'developer' ? null : await getLauncherSupabaseSessionForGame();
-    try { await cardGameWindow.loadURL(appendGameLaunchParams(url, { session: launcherSession, source: 'launcher' })); }
+    const launchUrl = new URL(url);
+    launchUrl.searchParams.set('fraktumMode', credential ? 'tatnet' : 'offline');
+    launchUrl.hash = '#/';
+    try { await cardGameWindow.loadURL(launchUrl.href); }
     catch (error) { cardGameWindow?.destroy(); throw error; }
     return { ok: true, version: record.version };
   };
@@ -757,6 +735,22 @@ async function openCardGame(developerProject) {
 }
 
 function setupIpc() {
+  ipcMain.on('cards:launcher-user-changed', (event, userId) => {
+    if (!trustedLauncher(event) || !cardAuthContext) return;
+    if (userId !== cardAuthContext.userId) cardGameWindow?.close();
+  });
+  ipcMain.handle('cards:tatnet-session', async event => {
+    const context = cardAuthContext;
+    const window = cardGameWindow;
+    if (!context || !trustedGameFrame(event, window, context.origin)) return null;
+    const credential = await getLauncherGameCredential(context.userId);
+    if (!credential || cardAuthContext !== context || cardGameWindow !== window ||
+        !trustedGameFrame(event, window, context.origin)) return null;
+    const config = resolveLauncherAuth();
+    if (config.backend !== 'tatnet') return null;
+    return { ...credential, url: config.url, publishableKey: config.key };
+  });
+
   fhub = registerFHub({
     ipcMain, dialog: parentedDialogs, shell, safeStorage, userDir, desktopCapturer, Notification, BrowserView, electronSession:session, getWindow: () => mainWin, getConfig: getLauncherConfig,
     launcherFile: path.join(__dirname, 'index.html'),
