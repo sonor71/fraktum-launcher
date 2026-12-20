@@ -20,7 +20,8 @@ module.exports = {
   win: { ...build.win, verifyUpdateCodeSignature: true,
     ...(publisher ? { publisherName: publisher } : { signAndEditExecutable: false }) },
   nsis: { ...build.nsis, shortcutName: 'Fraktum Launcher Public Beta' },
-  releaseInfo: { releaseName: 'Fraktum Launcher 1.5.0 · Распространение игр', releaseNotes: [
+  releaseInfo: { releaseName: 'Fraktum Launcher 1.5.1 · Единый аккаунт TatNet', releaseNotes: [
+    'Fraktum TCG использует аккаунт TatNet лаунчера и отдельное хранилище каждого пользователя.',
     'Fraktum TCG устанавливается из проверенных готовых сборок, с историей выпусков и откатом.',
     'Карточка обновления лаунчера показывает дату, размер, изменения и ход скачивания.',
     'Командные репозитории FHub: синхронизация привязок и диагностика GitHub App.',

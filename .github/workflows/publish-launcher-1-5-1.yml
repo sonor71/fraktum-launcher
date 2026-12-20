@@ -1,0 +1,118 @@
+name: Publish Launcher 1.5.1 Public Beta
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-launcher-1-5-1.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launcher-1-5-1-public
+  cancel-in-progress: false
+
+jobs:
+  windows-client:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Run desktop client tests
+        run: npm test
+      - run: npm run build:live
+      - name: Build unsigned Public Beta acceptance installer (no publication)
+        run: npx --no-install electron-builder --config electron-builder.beta.cjs --win --x64 --publish never
+      - name: Verify packaged version and update policy
+        shell: bash
+        run: |
+          node -e "const a=require('@electron/asar'),p=JSON.parse(a.extractFile('dist-beta/win-unpacked/resources/app.asar','package.json'));if(p.version!=='1.5.1'||p.version!==require('./package.json').version||p.fraktumPublicBeta!==true||p.fraktumBetaPublisher||p.fraktumBetaFeed)throw Error('Incorrect acceptance configuration')"
+          mkdir -p acceptance
+          cp dist-beta/Fraktum-Launcher-Setup-*.exe acceptance/
+          (cd acceptance && sha256sum ./*.exe > SHA256SUMS)
+      - name: Check out the paired TCG candidate
+        uses: actions/checkout@v4
+        with:
+          repository: sonor71/Fraktum-tcg-alfa
+          ref: 439bd532091c208b0a99cc71b4ecf9f836a29f6f
+          path: acceptance-tcg-source
+          persist-credentials: false
+      - name: Build the paired TCG candidate
+        working-directory: acceptance-tcg-source
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+      - name: Verify the launcher and TCG pair in Electron
+        timeout-minutes: 8
+        env:
+          FRAKTUM_SUPABASE_BACKEND: tatnet
+          FRAKTUM_TATNET_SUPABASE_PUBLISHABLE_KEY: sb_publishable_qa
+          FRAKTUM_QA_TCG_DIR: ${{ github.workspace }}/acceptance-tcg-source/dist
+          FRAKTUM_QA_SCRATCH: ${{ runner.temp }}
+        run: |
+          $stdout = Join-Path $env:RUNNER_TEMP 'tcg-electron-stdout.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'tcg-electron-stderr.log'
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $process = Start-Process -FilePath 'node_modules/electron/dist/electron.exe' -ArgumentList 'tests/tatnet-launcher-electron.cjs' -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout, $stderr
+          exit $process.ExitCode
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fraktum-Launcher-1.5.1-Windows-public
+          path: acceptance/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: windows-client
+    if: github.repository == 'sonor71/fraktum-launcher' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: sonor71/fraktum-launcher
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Fraktum-Launcher-1.5.1-Windows-public
+          path: release
+      - name: Verify the tested Windows installer
+        working-directory: release
+        run: |
+          set -euo pipefail
+          test -f Fraktum-Launcher-Setup-1.5.1.exe
+          sha256sum -c SHA256SUMS
+          test "$(head -c 2 Fraktum-Launcher-Setup-1.5.1.exe)" = MZ
+      - name: Publish latest public manual beta
+        working-directory: release
+        run: |
+          set -euo pipefail
+          tag=launcher-1.5.1-beta
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          Fraktum Launcher 1.5.1 — Public Beta.
+
+          - Единый аккаунт TatNet при запуске FRAKTUM TCG.
+          - Отдельные локальные сохранения каждого аккаунта, без переноса старых карт и валюты.
+          - Проверки сборки Windows, клиентские тесты и совместный сценарий Electron успешно выполнены в CI.
+
+          Это открытая бета-версия, а не стабильный релиз. Установщик не подписан; автообновление отключено, установка вручную. Требуется новая версия TCG. Реальная авторизация на TatNet и серверная синхронизация прогресса требуют отдельной приёмки.
+          EOF
+          gh release create "$tag" Fraktum-Launcher-Setup-1.5.1.exe SHA256SUMS --target "$GITHUB_SHA" --title "Fraktum Launcher 1.5.1 Public Beta" --notes-file notes.md --latest
+          gh release view "$tag" --json url,isPrerelease,isDraft,assets

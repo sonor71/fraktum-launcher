@@ -37,7 +37,7 @@ jobs:
           (cd acceptance && sha256sum ./*.exe > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: Fraktum-Launcher-1.5.0-Windows-acceptance
+          name: Fraktum-Launcher-Windows-acceptance
           path: acceptance/
           if-no-files-found: error
           retention-days: 7
