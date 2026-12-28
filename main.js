@@ -1,7 +1,7 @@
 // main.js — Fraktum Launcher
 // Clean Electron main process: window, IPC, local saves, game launch, downloads, auto-update.
 
-const { safeStorage, app, BrowserWindow, BrowserView, ipcMain, dialog, shell, session, desktopCapturer, Notification } = require('electron');
+const { safeStorage, app, BrowserWindow, BrowserView, ipcMain, dialog, shell, session, net, desktopCapturer, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -11,6 +11,7 @@ const { spawn } = require('child_process');
 const { registerFHub } = require('./fhub/main.cjs');
 const { resolveLauncherAuth, isMigrationBuild, isPublicBeta } = require('./fhub/launcher-auth.cjs');
 const { startBetaUpdates, updateChannels } = require('./fhub/beta-updates.cjs');
+const { startManualBetaUpdates } = require('./fhub/manual-beta-updates.cjs');
 const { verifyBetaSignature, verifyBetaDownload } = require('./fhub/beta-signature.cjs');
 const { diagnoseServers } = require('./fhub/diagnostics.cjs');
 const { launcherDialogs } = require('./launcher-dialogs.cjs');
@@ -58,7 +59,17 @@ let betaUpdates;
 let betaUpdateStatus;
 function startPublicBetaUpdater() {
   const { fraktumBetaFeed, fraktumBetaPublisher } = require('./package.json');
-  if (betaUpdates || !app.isPackaged || process.platform !== 'win32' || !fraktumBetaFeed || !fraktumBetaPublisher) return;
+  if (betaUpdates || !app.isPackaged || process.platform !== 'win32') return;
+  const notify = status => { betaUpdateStatus = { ...status, currentVersion: app.getVersion() }; sendToRenderer('update:status', betaUpdateStatus); };
+  const report = error => log.warn('[Public Beta updater]', error?.code || error?.name || 'failed');
+  if (!fraktumBetaFeed && !fraktumBetaPublisher) {
+    betaUpdates = startManualBetaUpdates({
+      currentVersion: app.getVersion(), request: (...args) => net.fetch(...args), notify,
+      open: url => shell.openExternal(url), report,
+    });
+    return;
+  }
+  if (!fraktumBetaFeed || !fraktumBetaPublisher) throw new Error('Неполная конфигурация Public Beta');
   const { NsisUpdater } = require('electron-updater');
   const updater = new NsisUpdater({ provider: 'generic', url: fraktumBetaFeed });
   const appUpdate = require('js-yaml').load(fs.readFileSync(path.join(process.resourcesPath, 'app-update.yml'), 'utf8'));
@@ -68,7 +79,6 @@ function startPublicBetaUpdater() {
   }
   if (appUpdate.channel !== updateChannels.publicBeta) throw new Error('Неверный канал Public Beta');
   updater.verifyUpdateCodeSignature = verifyBetaSignature;
-  const notify = status => { betaUpdateStatus = { ...status, currentVersion: app.getVersion() }; sendToRenderer('update:status', betaUpdateStatus); };
   const progress = percent => mainWin?.setProgressBar(percent === null ? -1 : percent / 100);
   betaUpdates = startBetaUpdates(updater, {
     notify, progress,
@@ -79,7 +89,7 @@ function startPublicBetaUpdater() {
         buttons: [action, 'Позже'], defaultId: 1, cancelId: 1, message, detail });
       return result.response === 0;
     },
-    report(error) { log.warn('[Public Beta updater]', error?.code || error?.name || 'failed'); },
+    report,
   });
 }
 try {
@@ -937,7 +947,7 @@ function setupIpc() {
     if (!trustedLauncher(event) || !isPublicBeta || !betaUpdates) return;
     if (action === 'download') return betaUpdates.download();
     if (action === 'defer') return betaUpdates.defer();
-    if (action === 'install') return betaUpdates.install();
+    if (action === 'install') return betaUpdates.install?.();
   });
 
   ipcMain.handle('update:quitAndInstall', () => {
@@ -967,6 +977,7 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  betaUpdates?.dispose();
   cards.cancel();
   if (cardGameServer) {
     try { cardGameServer.close(); } catch (_e) {}
