@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>Fraktum Launcher</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob: http://127.0.0.1:* http://localhost:* https://*.supabase.co https://api.github.com https://github.com https://objects.githubusercontent.com; script-src 'self' 'sha256-jvHKSjtgsYi16d9dmtou3LZMMONsP9VDlc2XuZ9qXAc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co https://16c0d51e8c6d8e76fa515c676ad928de.supa.tatnet.cloud/storage/v1/object/public/avatars/; connect-src 'self' http://127.0.0.1:* http://localhost:* https://*.supabase.co https://16c0d51e8c6d8e76fa515c676ad928de.supa.tatnet.cloud https://api.github.com https://github.com https://objects.githubusercontent.com; media-src 'self' data: blob:; object-src 'none'; base-uri 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob: http://127.0.0.1:* http://localhost:* https://*.supabase.co https://api.github.com https://github.com https://objects.githubusercontent.com; script-src 'self' 'sha256-VXg0E5X8HmQyfEnkfNwFw27cvRZTGkrIPYjdnW+cw+g='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co https://16c0d51e8c6d8e76fa515c676ad928de.supa.tatnet.cloud/storage/v1/object/public/avatars/; connect-src 'self' http://127.0.0.1:* http://localhost:* https://*.supabase.co https://16c0d51e8c6d8e76fa515c676ad928de.supa.tatnet.cloud https://api.github.com https://github.com https://objects.githubusercontent.com; media-src 'self' data: blob:; object-src 'none'; base-uri 'self';">
   <link rel="stylesheet" href="./fhub/workspace.css">
   <link rel="stylesheet" href="./fhub/github.css">
   <link rel="stylesheet" href="./fhub/live.css">
@@ -1238,8 +1238,8 @@
         disabled: 'Канал обновлений отключён в приёмочной сборке.',
         checking: 'Проверяем обновления…',
         none: 'Установлена актуальная версия.',
-        available: `Доступна версия ${status.version}.`,
-        deferred: `Версия ${status.version} доступна для установки позже.`,
+        available: status.manual ? `Доступна версия ${status.version} для ручной установки.` : `Доступна версия ${status.version}.`,
+        deferred: status.manual ? `Версию ${status.version} можно скачать позже.` : `Версия ${status.version} доступна для установки позже.`,
         downloading: transferSummary(status),
         downloaded: `Версия ${status.version} готова к установке.`,
         installing: 'Перезапускаем лаунчер…',
@@ -1256,7 +1256,7 @@
       $('#betaUpdateBar').hidden = status.state !== 'downloading';
       $('#betaUpdateBar').value = status.percent || 0;
       $('#betaUpdateNow').textContent = status.state === 'downloaded' ? 'Установить и перезапустить' :
-        status.state === 'error' ? 'Повторить проверку' : 'Обновить сейчас';
+        status.state === 'error' ? 'Повторить проверку' : status.manual ? 'Скачать установщик' : 'Обновить сейчас';
       $('#betaUpdateNow').disabled = ['downloading','checking','installing','none'].includes(status.state);
       if (status.state === 'available' && shownRelease !== status.version) openUpdateDialog();
     }

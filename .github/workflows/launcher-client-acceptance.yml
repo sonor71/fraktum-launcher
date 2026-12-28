@@ -24,10 +24,13 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Run desktop client tests
-        run: node --test tests/beta-updates.test.cjs tests/distribution.test.cjs tests/fhub-comms.test.cjs tests/fhub-sheets.test.cjs tests/fhub-task-import.test.cjs tests/fhub.test.cjs tests/launcher-dialogs.test.cjs tests/game-auth.test.cjs
+        run: node --test tests/beta-updates.test.cjs tests/manual-beta-updates.test.cjs tests/distribution.test.cjs tests/fhub-comms.test.cjs tests/fhub-sheets.test.cjs tests/fhub-task-import.test.cjs tests/fhub.test.cjs tests/launcher-dialogs.test.cjs tests/game-auth.test.cjs
       - run: npm run build:live
       - name: Build unsigned Public Beta acceptance installer (no publication)
         run: npx --no-install electron-builder --config electron-builder.beta.cjs --win --x64 --publish never
+      - name: Verify the update button in packaged Windows Public Beta
+        if: github.head_ref == 'fix/public-beta-release-check'
+        run: node tests/windows-beta-check.cjs
       - name: Verify packaged version and update policy
         shell: bash
         run: |
