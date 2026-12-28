@@ -313,10 +313,11 @@ async function getProfile() {
   };
 }
 
-async function updateProfile(fields = {}) {
+async function updateProfile(fields = {}, expectedUserId) {
   const sb = await ensureClient();
   const user = await getSessionUser();
   if (!user) throw new Error('Требуется вход');
+  if (expectedUserId && user.id !== expectedUserId) throw new Error('Аккаунт изменился. Выбери изображение снова.');
 
   const updates = { updated_at: new Date().toISOString() };
 
@@ -352,56 +353,35 @@ async function updateProfile(fields = {}) {
   return true;
 }
 
-async function toUploadBody(fileLike) {
-  if (!fileLike) throw new Error('Файл не выбран');
-
-  if (typeof fileLike.arrayBuffer === 'function') {
-    const ab = await fileLike.arrayBuffer();
-    if (ab.byteLength > 5 * 1024 * 1024) throw new Error('Аватар больше 5 МБ');
-    return new Blob([ab], { type: fileLike.type || 'application/octet-stream' });
-  }
-
-  if (fileLike instanceof ArrayBuffer) {
-    if (fileLike.byteLength > 5 * 1024 * 1024) throw new Error('Аватар больше 5 МБ');
-    return new Blob([fileLike], { type: 'image/png' });
-  }
-
-  if (typeof fileLike === 'string' && fileLike.startsWith('data:')) {
-    const comma = fileLike.indexOf(',');
-    const meta = fileLike.slice(0, comma);
-    const mime = meta.match(/^data:([^;]+)/)?.[1] || 'image/png';
-    const bin = Buffer.from(fileLike.slice(comma + 1), 'base64');
-    if (bin.byteLength > 5 * 1024 * 1024) throw new Error('Аватар больше 5 МБ');
-    return new Blob([bin], { type: mime });
-  }
-
-  return fileLike;
-}
-
-async function uploadAvatar(fileLike) {
+async function uploadAvatar(file) {
   const sb = await ensureClient();
   const user = await getSessionUser();
-  if (!user) throw new Error('Требуется вход');
+  if (!user) throw new Error('Войди в аккаунт, чтобы загрузить аватар');
 
-  const mime = fileLike?.type || 'image/png';
-  if (!/^image\/(png|jpeg|jpg|webp)$/i.test(mime)) throw new Error('Нужна картинка PNG/JPG/WebP');
+  const mime = file?.type;
+  const extensions = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+  if (typeof mime !== 'string' || !Object.hasOwn(extensions, mime)) {
+    throw new Error('Нужна картинка PNG, JPG или WebP');
+  }
+  const ext = extensions[mime];
+  const bytes = file.bytes;
+  if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) {
+    throw new Error('Выбери изображение размером до 5 МБ');
+  }
 
-  const body = await toUploadBody(fileLike);
-  const ext = mime.includes('webp') ? 'webp' : mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : 'png';
   const path = `${user.id}/avatar.${ext}`;
   const bucket = sb.storage.from('avatars');
-
-  const { error } = await bucket.upload(path, body, {
+  const { error } = await bucket.upload(path, bytes, {
     upsert: true,
     cacheControl: '3600',
     contentType: mime,
   });
   if (error) throw error;
 
-  const { data } = bucket.getPublicUrl(path);
-  const url = `${data.publicUrl}`;
-  await updateProfile({ avatar_url: url });
-  return { path, url };
+  const url = new URL(bucket.getPublicUrl(path).data.publicUrl);
+  url.searchParams.set('v', String(Date.now()));
+  await updateProfile({ avatar_url: url.href }, user.id);
+  return { path, url: url.href };
 }
 
 async function signOut() {

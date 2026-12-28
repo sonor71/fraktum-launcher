@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>Fraktum Launcher</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob: http://127.0.0.1:* http://localhost:* https://*.supabase.co https://api.github.com https://github.com https://objects.githubusercontent.com; script-src 'self' 'sha256-HaPkE5JQT/Ae6E8CLLlY/E3PY8JRaySNcBzOzxJdoeQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co https://16c0d51e8c6d8e76fa515c676ad928de.supa.tatnet.cloud/storage/v1/object/public/avatars/; connect-src 'self' http://127.0.0.1:* http://localhost:* https://*.supabase.co https://16c0d51e8c6d8e76fa515c676ad928de.supa.tatnet.cloud https://api.github.com https://github.com https://objects.githubusercontent.com; media-src 'self' data: blob:; object-src 'none'; base-uri 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob: http://127.0.0.1:* http://localhost:* https://*.supabase.co https://api.github.com https://github.com https://objects.githubusercontent.com; script-src 'self' 'sha256-jvHKSjtgsYi16d9dmtou3LZMMONsP9VDlc2XuZ9qXAc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co https://16c0d51e8c6d8e76fa515c676ad928de.supa.tatnet.cloud/storage/v1/object/public/avatars/; connect-src 'self' http://127.0.0.1:* http://localhost:* https://*.supabase.co https://16c0d51e8c6d8e76fa515c676ad928de.supa.tatnet.cloud https://api.github.com https://github.com https://objects.githubusercontent.com; media-src 'self' data: blob:; object-src 'none'; base-uri 'self';">
   <link rel="stylesheet" href="./fhub/workspace.css">
   <link rel="stylesheet" href="./fhub/github.css">
   <link rel="stylesheet" href="./fhub/live.css">
@@ -148,7 +148,7 @@
             <div id="editor" class="editor hidden">
               <label class="btn">
                 изменить аву
-                <input id="avatarFile" type="file" accept="image/*" class="visually-hidden">
+                <input id="avatarFile" type="file" accept="image/png,image/jpeg,image/webp" class="visually-hidden">
               </label>
               <div class="row">
                 <input id="nick" class="input" aria-label="Имя профиля" placeholder="сменить ник">
@@ -1314,25 +1314,15 @@
       const f = e.target.files?.[0];
       if (!f) return;
       try {
-        if (sbOk() && window.sb.uploadAvatar) {
-          const res = await window.sb.uploadAvatar(f);
-          state.profile.avatar = res.url;
-        } else {
-          state.profile.avatar = await new Promise((resolve, reject) => {
-            const r = new FileReader();
-            r.onload = () => resolve(r.result);
-            r.onerror = reject;
-            r.readAsDataURL(f);
-          });
-        }
+        if (!sbOk() || !window.sb.uploadAvatar) throw new Error('Войди в аккаунт TatNet');
+        if (f.size > 5 * 1024 * 1024) throw new Error('Аватар больше 5 МБ');
+        const res = await window.sb.uploadAvatar({ type: f.type, bytes: await f.arrayBuffer() });
+        state.profile.avatar = res.url;
         save(); applyProfile();
-        if (sbOk() && window.sb.updateProfile) {
-          try { await window.sb.updateProfile({ avatar_url: state.profile.avatar }); } catch (_) {}
-        }
       } catch (e) {
         logSoft(e);
         notify(friendlyError(e, 'Не удалось загрузить аватар'), true);
-      }
+      } finally { e.target.value = ""; }
     });
 
     on(btnSaveNick, 'click', async () => {
